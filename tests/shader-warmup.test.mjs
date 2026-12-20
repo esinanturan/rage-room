@@ -22,13 +22,27 @@ function fixture() {
       }
     },
   };
-  const begin = () => warmApartment({
+  const begin = (cold = false) => warmApartment({
+    cold,
     renderer, lifetime: life.signal, signal: batch.signal, source: [], colors: [], samples: 4,
     material: studioMaterial, rig: new Group(), light: { prepare() {} },
     textures: new Map([['normal', new Texture()]]), normals: new Set(['normal']),
   });
   return { begin, batch, life, canvas, renderer, counts: () => ({ compiled, released, draws }) };
 }
+
+test('first download limits concurrent shader links and cancels queued batches', async () => {
+  const { begin, batch, life, renderer, counts } = fixture();
+  const pending = begin(true);
+  assert.equal(renderer.getRenderTarget(), null);
+  const submitted = counts().compiled;
+  batch.abort();
+  await pending;
+  life.abort();
+  assert.ok(submitted > 0 && submitted <= 4);
+  assert.equal(counts().compiled, submitted);
+  assert.equal(counts().draws, 0);
+});
 
 test('downloads can complete before a link, retaining programs until real materials own them', async () => {
   const { begin, batch, life, renderer, counts } = fixture();

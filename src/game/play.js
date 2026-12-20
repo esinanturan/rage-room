@@ -7,7 +7,7 @@ import { createMarks } from '../materials/spuren.js';
 import { debris } from '../physics/debris.js';
 import { createUndo } from '../physics/undo.js';
 import { finishDraw, linkPrograms, watchGraphics } from './apartment-images.js';
-import { buildStep, loadingStep } from './apartment-load.js';
+import { buildStep, loadingStep, yieldToBrowser } from './apartment-load.js';
 import { instrumentHit } from '../physics/instruments.js';
 import { timberContact } from '../physics/timber.js';
 import { seamAt } from '../textiles/textiles.js';
@@ -85,7 +85,7 @@ function primeSurfaces(renderer, scene, camera, variants, frame) {
   }
 }
 
-export async function play(data, { qa, audio, pause, app, renderer }) {
+export async function play(data, { qa, audio, pause, app, renderer, joining }) {
   const canvas = el('figure canvas'),
     stage = el('figure');
   const mode = 'walk';
@@ -113,6 +113,7 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
     if (data.room.studio?.resizeSun?.(width)) renderer.shadowMap.needsUpdate = true;
   };
   resizeSun(quality);
+  await yieldToBrowser();
   const marks = createMarks(W, H, atlas, recipe.parts, renderer),
     swing = createSwing(data.room.studio?.view, scene);
   await buildStep('Building walls and furniture…');
@@ -127,6 +128,7 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
   await buildStep('Preparing destructible objects…');
   const structure = createStructure(scene, room, chips, audio, camera),
     drapes = room.textiles?.drapes;
+  await yieldToBrowser();
   const hand = new T.Vector3();
   const picker = createPicker(room, camera, regions);
   const equipment = !!data.room.studio?.continuous && !!data.room.studio.view;
@@ -180,7 +182,10 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
   };
   // Build Rapier's spatial index while every apartment collider is still
   // fixed. Otherwise the first strike pays for all 3,000+ inserts at once.
-  if (equipment) chips.world.step();
+  if (equipment) {
+    await yieldToBrowser();
+    chips.world.step();
+  }
   const empty = snapshot();
   function snapshot() {
     return { physics: structure.snapshot(), cloth: drapes?.snapshot(), count: hits.length, strokes };
@@ -354,8 +359,10 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
       hit.nz = -hit.inward.z;
       structure.strike(hit);
       room.mark(hit, clock);
-      chips.emit(hit, clock);
-      if (!actor?.replay) audio.impact(hit, true);
+      if (!actor?.replay) {
+        chips.emit(hit, clock);
+        audio.impact(hit, true);
+      }
       hits.push(hit);
       mostRecent = clock;
       update();
@@ -401,7 +408,7 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
       back.tool = weapon;
       structure.strike(back);
       room.mark(back, clock);
-      chips.emit(back, clock);
+      if (!actor?.replay) chips.emit(back, clock);
       renderer.shadowMap.needsUpdate = true;
     }
     if (!motor && localPlayer) {
@@ -409,8 +416,11 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
       input.impact(hit.variant);
     }
     if (before > structure.lightLevel) {
-      powerCut = clock;
-      lostLight = before - structure.lightLevel;
+      if (actor?.replay) room.setLight(structure.lightLevel);
+      else {
+        powerCut = clock;
+        lostLight = before - structure.lightLevel;
+      }
     }
     if (hit.broken || hit.plaster || hit.kind === 'metal' || hit.kind === 'wood')
       renderer.shadowMap.needsUpdate = true;
@@ -418,18 +428,22 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
       if (!hit.rehit && (hit.filling || (hit.kind === 'metal' && !hit.broken)))
         hit.inward = hit.point.clone().sub(eye.position).normalize();
       room.mark(hit, clock);
-      if (hit.wetRag) structure.squeeze(target, hit);
-      chips.emit(hit, clock);
+      if (!actor?.replay) {
+        if (hit.wetRag) structure.squeeze(target, hit);
+        chips.emit(hit, clock);
+      }
     }
-    if (hit.paper && hit.kind !== 'paper')
-      chips.emit({ ...hit, kind: 'paper', electric: false, seed: hit.seed + 101, scatter: 12 }, clock);
-    if (hit.paper && hit.kind === 'paper')
-      chips.emit({ ...hit, kind: 'plastic', electric: false, seed: hit.seed + 23, scatter: 5 }, clock);
-    if (!actor?.replay) audio.impact(hit, target.apartment);
+    if (!actor?.replay) {
+      if (hit.paper && hit.kind !== 'paper')
+        chips.emit({ ...hit, kind: 'paper', electric: false, seed: hit.seed + 101, scatter: 12 }, clock);
+      if (hit.paper && hit.kind === 'paper')
+        chips.emit({ ...hit, kind: 'plastic', electric: false, seed: hit.seed + 23, scatter: 5 }, clock);
+      audio.impact(hit, target.apartment);
+      room.pulse(hit, clock);
+      if ((!motor && localPlayer) || hit.broken) input.unstick();
+    }
     hits.push(hit);
     mostRecent = clock;
-    room.pulse(hit, clock);
-    if ((!motor && localPlayer) || hit.broken) input.unstick();
     update();
   }
   function sustain(dt) {
@@ -811,13 +825,15 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
   function frame(at) {
     raf = 0;
     if (!running()) return;
+    // Keep the previous draw until the display timestamp advances.
+    if (last && at === last) return wake();
     const ms = last ? at - last : 0;
     if (!last) lastFast = -Infinity;
     else if (ms > 0 && ms < 12) lastFast = at;
     last = at;
     const dt = Math.min(0.1, ms * 0.001);
     // Resize before drawing, since resizing clears the drawing buffer.
-    if (wheel?.open || document.hidden || app?.minimized) meter.reset();
+    if (wheel?.open || document.hidden || app?.minimized || (shared && !shared.synced)) meter.reset();
     else meter.tick(ms, previousDraw, document.hasFocus(), destroying());
     previousDraw = null;
     if (wheel?.open) {
@@ -952,6 +968,7 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
       frozen = 0;
       if (current) current.at += gap;
       last = 0;
+      meter.reset();
       dirty = true;
       wake();
     } else if (!frozen) {
@@ -1001,14 +1018,34 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
     crack.setAttribute('uv', new T.Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2));
     variants.add(film, new T.Mesh(crack, crackMaterial()));
     room.devices.prime(variants, crack);
-    room.textiles.prime(variants, crack);
     const previousShaderError = renderer.debug.onShaderError;
     try {
+      await room.textiles.prime(variants, crack, async () => {
+        await yieldToBrowser();
+        signal.throwIfAborted();
+      });
+      signal.throwIfAborted();
       // Link while the image decoders run. Only reflect uniforms once the
       // final upload has completed, never from a lost context's program list.
-      renderer.setRenderTarget(contact.frame);
-      renderer.compile(variants, camera, scene);
-      renderer.setRenderTarget(null);
+      const batch = new T.Group(), meshes = variants.children;
+      let slice = performance.now();
+      for (let i = 0; i < meshes.length; i += 16) {
+        batch.children = meshes.slice(i, i + 16);
+        try {
+          renderer.setRenderTarget(contact.frame);
+          renderer.compile(batch, camera, scene);
+        } finally {
+          renderer.setRenderTarget(null);
+        }
+        if (performance.now() - slice >= 10) {
+          loadingStep('Preparing graphics', Math.min(i + 16, meshes.length) + ' / ' + meshes.length + ' materials',
+            Math.min(1, (i + 16) / meshes.length));
+          progress();
+          await yieldToBrowser();
+          signal.throwIfAborted();
+          slice = performance.now();
+        }
+      }
       progress();
       await studio.images.upload(renderer, signal, progress);
       signal.throwIfAborted();
@@ -1025,7 +1062,24 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
       };
       await buildStep('Lighting the room…', 'The first frame can take longer on this device.');
       signal.throwIfAborted();
-      render(Infinity);
+      if (studio.cold || joining) {
+        // Bind the hand's first pose before capturing the room, just like
+        // render(). The next pose picks up the finished reflection.
+        const arm = showArm(), mist = arm && poseArm(Infinity);
+        studio.updateLight(room.selected);
+        await yieldToBrowser();
+        signal.throwIfAborted();
+        for (const face of studio.capture(renderer, scene, true)) {
+          loadingStep('Lighting the room…', 'Reflection ' + face + ' / 6', face / 6);
+          progress();
+          await yieldToBrowser();
+          signal.throwIfAborted();
+        }
+        await yieldToBrowser();
+        signal.throwIfAborted();
+        renderRoom(mist);
+        if (arm) swing.draw(renderer);
+      } else render(Infinity);
       progress();
       await finishDraw(renderer, signal);
       signal.throwIfAborted();
@@ -1084,11 +1138,17 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
     showRoster(app, pause, el('#crew'));
     el('#undo').hidden = true;
     el('#clear').textContent = 'Restart room';
-    shared = sharedRoom(app, {
+    shared = joining ?? sharedRoom(app);
+    let lastBreak = structure.count, restored = 0;
+    await shared.attach({
       resolve: contacts.resolve,
       apply(entry, ordinal, replay) {
         contacts.apply(entry, ordinal, replay);
         if (!replay && entry.id !== app.me.id) crew.hit(entry.id, entry.action);
+      },
+      caughtUp() {
+        input.unstick();
+        meter.reset();
       },
       reset() {
         contacts.clear();
@@ -1108,7 +1168,57 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
         el('#clear').disabled = !owner;
         el('#clear').title = owner ? 'Restart for everyone' : 'Only the owner can restart';
       },
+    }, async (done, total) => {
+      restored = done;
+      loadingStep('Restoring shared room…', done + ' / ' + total + ' actions', done / total);
+      await yieldToBrowser();
+      // Space out new colliders without paying for a shadow pass, mirror
+      // and full-screen draw after every small group of historical contacts.
+      if (structure.count !== lastBreak) {
+        structure.step(null, clock);
+        clock += 1 / 60;
+        lastBreak = structure.count;
+        renderer.shadowMap.needsUpdate = true;
+        await yieldToBrowser();
+      }
     });
+    if (restored && shared.synced && shared.count === restored && !pause.recovering) {
+      // Newly released bodies would otherwise all start falling on the
+      // guest's first frame, even if the owner broke them minutes ago.
+      // Run the normal fixed steps without rendering intermediate poses.
+      // Stop on a live action, a restart, or the wall-time limit.
+      const start = performance.now();
+      let slice = start;
+      for (let i = 0; i < 150 && (structure.awake || drapes?.awake || chips.awake); i++) {
+        if (shared.count !== restored || !shared.synced || pause.recovering) break;
+        structure.step(null, clock);
+        drapes?.step(hand);
+        clock += 1 / 60;
+        const now = performance.now();
+        if (now - start >= 1000) break;
+        if (now - slice >= 8) {
+          loadingStep('Settling debris…', '', Math.max(i / 150, (now - start) / 1000));
+          await yieldToBrowser();
+          slice = performance.now();
+        }
+      }
+      await buildStep('Preparing the shared view…');
+      if (shared.count === restored && shared.synced && !pause.recovering) {
+        if (!structure.awake && !chips.awake) mostRecent = clock - 7;
+        renderer.shadowMap.needsUpdate = true;
+        input.unstick();
+        still();
+        // Flush new damage textures, meshes and their first shadow pass
+        // before handing input to the guest. The normal recovery listener
+        // already owns any context loss at this point.
+        try {
+          await finishDraw(renderer, AbortSignal.timeout(15_000));
+        } catch (error) {
+          if (!pause.recovering && !renderer.getContext().isContextLost())
+            throw new Error('Shared graphics setup failed', { cause: error });
+        }
+      }
+    }
   }
   el('#start').textContent = '';
   wake();

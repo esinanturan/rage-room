@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { apartmentShader } from './room.js';
 import { finishDraw, linkPrograms } from './apartment-images.js';
+import { yieldToBrowser } from './apartment-load.js';
 import { lightSources } from '../physics/joints.js';
 import { surfaceShader } from '../materials/surfaces.js';
 import { shadeDisplay } from '../devices/display-film.js';
@@ -98,23 +99,33 @@ export async function warmApartment(options) {
     light.prepare(renderer, scene);
     materials.push(...samplesFor(options));
     const meshes = materials.map((mat) => new T.Mesh(geometry, mat));
-    scene.add(...meshes);
     const type = renderer.extensions.has('EXT_color_buffer_float') ? T.HalfFloatType : T.UnsignedByteType;
     targets.push(new T.WebGLCubeRenderTarget(1, { type }), new T.WebGLRenderTarget(1, 1, {
       samples: Math.min(samples, renderer.capabilities.maxSamples),
       colorSpace: T.SRGBColorSpace, depthTexture: new T.DepthTexture(1, 1),
     }));
     const previous = renderer.getRenderTarget();
-    try {
-      renderer.setRenderTarget(targets[1]);
-      renderer.compile(scene, camera);
-    } finally {
-      renderer.setRenderTarget(previous);
+    const parallel = renderer.extensions.has('KHR_parallel_shader_compile');
+    // A fresh driver cache can start a compiler job for every material at
+    // once. Leave CPU time for the network, mesh decoder and the host page.
+    const batch = options.cold ? 4 : meshes.length;
+    for (let i = 0; i < meshes.length; i += batch) {
+      signal.throwIfAborted();
+      const group = meshes.slice(i, i + batch);
+      scene.add(...group);
+      try {
+        renderer.setRenderTarget(targets[1]);
+        renderer.compile(scene, camera);
+      } finally {
+        renderer.setRenderTarget(previous);
+        scene.remove(...group);
+      }
+      // Only wait for links if the driver has a non-blocking ready query.
+      if (parallel) await linkPrograms(renderer, signal);
+      if (i + batch < meshes.length) await yieldToBrowser();
     }
-    // Without a non-blocking link query, reflecting uniforms here could
-    // hold up the download workers. Leave that part to the normal launch.
-    if (!renderer.extensions.has('KHR_parallel_shader_compile')) return;
-    await linkPrograms(renderer, signal);
+    if (!parallel) return;
+    scene.add(...meshes);
     // The cube probe and the eye use different native pipeline formats.
     // Fence small batches so a fast download can interrupt either pass
     // without leaving several seconds of work queued ahead of the game.

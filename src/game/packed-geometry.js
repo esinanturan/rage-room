@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { yieldToBrowser } from './apartment-load.js';
 import { decodeBlock, decodeSurface } from './mesh-codec.js';
 import { unzlibSync } from 'three/addons/libs/fflate.module.js';
 
@@ -165,7 +166,7 @@ async function readSurfaces(body, entries, unlit) {
   const size = (p) => 32 * p.vertices + 4 * p.indices;
   const bytes = new Uint8Array(entries.reduce((max, p) => Math.max(max, size(p)), 0));
   const meshes = [];
-  let used = 0;
+  let used = 0, slice = performance.now();
   const reader = body.getReader();
   try {
     for (;;) {
@@ -181,6 +182,10 @@ async function readSurfaces(body, entries, unlit) {
         if (used === size(p)) {
           meshes.push(geometry(bytes.buffer, 0, p.vertices, p.indices, unlit?.(p), true));
           used = 0;
+          if (performance.now() - slice >= 10) {
+            await yieldToBrowser();
+            slice = performance.now();
+          }
         }
       }
     }

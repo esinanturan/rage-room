@@ -4,9 +4,12 @@ const capacity = 2400,
   pageSize = 12;
 const index = (n) => Number.isInteger(n) && n >= 0 && n <= capacity;
 const validRound = (s) => typeof s === 'string' && s.length > 0 && s.length <= 64;
+const validEntry = (entry) => typeof entry?.id === 'string' && entry.id.length <= 128 && !!entry.action;
 
 export function sharedRoom(app, game) {
+  const connection = new AbortController();
   const log = [],
+    pending = new Map(),
     live = new Set(),
     limits = new Map();
   let owner,
@@ -14,6 +17,10 @@ export function sharedRoom(app, game) {
     peers = [],
     round,
     count = 0,
+    total = 0,
+    complete = false,
+    restoring = false,
+    draining,
     synced = false,
     retry,
     lastPose = 0,
@@ -24,11 +31,15 @@ export function sharedRoom(app, game) {
     previousColor,
     previousAim;
   const hosting = () => owner != null && owner === self;
+  // The next network offset can lead the simulated world by up to one
+  // bounded round. Never acknowledge input until both offsets agree.
+  const received = () => count + pending.size;
   function status() {
+    if (!game) return;
     const host = hosting();
     let label = host ? 'Owner' : 'Guest';
     if (!owner) label = 'Owner offline';
-    else if (!synced) label = round ? 'Joining…' : 'Waiting for owner';
+    else if (!synced) label = total ? 'Joining · ' + count + ' / ' + total : round ? 'Joining…' : 'Waiting for owner';
     else if (count === capacity) label = host ? 'Restart to keep playing' : 'Waiting for restart';
     game.status(label, host);
   }
@@ -36,15 +47,20 @@ export function sharedRoom(app, game) {
 
   function pull(delay = 0) {
     clearTimeout(retry);
-    if (!owner || hosting()) return;
+    if (!owner || hosting() || complete) return;
     retry = setTimeout(() => {
-      send([owner], 'join', { at: count });
+      send([owner], 'join', { at: received() });
       pull(3000);
     }, delay);
   }
   function reset(next) {
     clearTimeout(retry);
-    if (round != null) game.reset();
+    clearTimeout(draining);
+    draining = undefined;
+    pending.clear();
+    total = 0;
+    complete = false;
+    if (round != null) game?.reset();
     previous = null;
     round = next;
     log.length = count = 0;
@@ -73,14 +89,34 @@ export function sharedRoom(app, game) {
     send([...live], 'event', { at: count++, entry });
     if (count === capacity) status();
   }
-  function consume(entry, replay) {
-    if (typeof entry?.id !== 'string' || entry.id.length > 128 || !entry.action) return false;
-    game.apply(entry, count++, replay);
-    return true;
+  function applySlice() {
+    const start = performance.now();
+    while (pending.size) {
+      const { entry, replay } = pending.get(count);
+      pending.delete(count);
+      game.apply(entry, count++, replay);
+      // One expensive fracture is indivisible. Stop immediately after it
+      // and leave the rest of the frame to physics, paint and input.
+      if (performance.now() - start >= 3) break;
+    }
+  }
+  function drain() {
+    if (!game || restoring || draining !== undefined || hosting()) return;
+    applySlice();
+    if (pending.size) {
+      draining = setTimeout(() => {
+        draining = undefined;
+        drain();
+      }, 16);
+    } else if (complete && !synced) {
+      synced = true;
+      game.caughtUp?.();
+    }
+    status();
   }
   app.receive((from, msg) => {
     if (msg.type === 'pose' && synced && msg.round === round) {
-      if (allowed(from, 'pose', 35)) game.pose(from, msg.pose, msg.tool, msg.active, msg.color, msg.aim);
+      if (allowed(from, 'pose', 35)) game?.pose(from, msg.pose, msg.tool, msg.active, msg.color, msg.aim);
       return;
     }
     if (hosting()) {
@@ -90,8 +126,8 @@ export function sharedRoom(app, game) {
         const done = at + entries.length === count;
         if (done) live.add(from);
         else live.delete(from);
-        send([from], 'page', { at, entries, done });
-      } else if (msg.type === 'input' && msg.round === round && live.has(from) && allowed(from, 'input', 40))
+        send([from], 'page', { at, entries, done, total: count });
+      } else if (game && msg.type === 'input' && msg.round === round && live.has(from) && allowed(from, 'input', 40))
         commit(from, msg.input);
       return;
     }
@@ -106,30 +142,41 @@ export function sharedRoom(app, game) {
       index(msg.at) &&
       Array.isArray(msg.entries) &&
       msg.entries.length <= pageSize &&
-      msg.at + msg.entries.length <= capacity
+      msg.at + msg.entries.length <= capacity &&
+      msg.entries.every(validEntry)
     ) {
-      if (msg.round !== round && msg.at === 0) reset(msg.round);
-      if (msg.round !== round || msg.at !== count) return;
-      for (const entry of msg.entries) if (!consume(entry, true)) return;
-      synced = msg.done === true;
+      if (round == null && msg.at === 0) reset(msg.round);
+      if (msg.round !== round || msg.at !== received() || complete) return;
+      for (const entry of msg.entries) pending.set(received(), { entry, replay: true });
+      total = Math.max(received(), index(msg.total) ? msg.total : 0);
+      complete = msg.done === true;
       clearTimeout(retry);
-      if (!synced) pull(60);
-      status();
+      if (!complete) pull(20);
+      drain();
     } else if (
       msg.type === 'event' &&
-      synced &&
+      complete &&
       msg.round === round &&
       index(msg.at) &&
-      msg.at >= count &&
-      count < capacity
+      msg.at >= received() &&
+      received() < capacity
     ) {
-      if (msg.at !== count || !consume(msg.entry, false)) {
-        synced = false;
+      if (msg.at !== received() || !validEntry(msg.entry)) {
+        synced = complete = false;
         pull();
+        status();
+      } else if (synced) {
+        game.apply(msg.entry, count++, false);
+        if (count === capacity) status();
+      } else {
+        // An action that arrived before graphics setup finished is also
+        // history. Do not play a backlog of sounds and flying chips.
+        pending.set(msg.at, { entry: msg.entry, replay: !game || restoring });
+        total = received();
+        drain();
       }
-      if (!synced || count === capacity) status();
     }
-  });
+  }, connection.signal);
   app.watch(() => {
     const members = app.members;
     const next = app.me.role === 'OWNER' ? app.me.id : members.find((p) => p.role === 'OWNER')?.id;
@@ -140,10 +187,43 @@ export function sharedRoom(app, game) {
       reset(hosting() ? crypto.randomUUID() : null);
     }
     for (const set of [live, limits]) for (const id of set.keys()) if (!peers.includes(id)) set.delete(id);
-    game.members(peers);
+    game?.members(peers);
     status();
-  });
+  }, connection.signal);
   return {
+    close() {
+      connection.abort();
+      clearTimeout(retry);
+      clearTimeout(draining);
+      pending.clear();
+    },
+    async attach(world, restore) {
+      game = world;
+      game.members(peers);
+      // The initial apartment is still behind the loader. Drain buffered
+      // contacts without drawing every intermediate state. A stalled owner
+      // must not trap the guest on this screen.
+      if (restore && pending.size) {
+        restoring = true;
+        try {
+          let last = performance.now();
+          while (!hosting() && owner && (pending.size || !complete)) {
+            if (pending.size) {
+              applySlice();
+              await restore(count, total);
+              last = performance.now();
+            } else {
+              if (performance.now() - last > 500) break;
+              await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+          }
+        } finally {
+          restoring = false;
+        }
+      }
+      if (hosting()) status();
+      else drain();
+    },
     submit(input, localHit) {
       if (!synced || count >= capacity) return;
       // Only the owner's own continuous tools have already picked the authoritative scene.

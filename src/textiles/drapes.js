@@ -420,7 +420,7 @@ function curtainVent(part, windows) {
   return { pane, part, skin, tick: 0, open: false };
 }
 
-export function createDrapes(parts, redraw) {
+export function* prepareDrapes(parts, redraw) {
   const sheets = new Map(),
     obstacles = [],
     bounds = new T.Box3(),
@@ -449,6 +449,7 @@ export function createDrapes(parts, redraw) {
     if (sheet) {
       p.drape = true;
       sheets.set(p, sheet);
+      yield;
       if (p.parent) {
         if (!loads.has(p.parent)) loads.set(p.parent, []);
         loads.get(p.parent).push(sheet);
@@ -458,6 +459,7 @@ export function createDrapes(parts, redraw) {
   const all = [...sheets.values()],
     mattresses = new Map();
   for (const sheet of all) {
+    yield;
     const p = sheet.part;
     sheet.drag = sheet.article ? 1 - (sheet.pattern ? 0.015 : 0.036) / (p.motion?.tail ?? 1) : 0.99;
     sheet.range = sheet.article ? 0 : 0.025;

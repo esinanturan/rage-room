@@ -490,19 +490,41 @@ function prepareProbe(_renderer, scene) {
 
 // Once the room is assembled, sample the actual light, finishes and windows in
 // all six directions. The moving bathroom reflection stays a separate live pass.
-function captureApartment(renderer, scene) {
+function* captureApartment(renderer, scene, incremental = false) {
   const type = renderer.extensions.has('EXT_color_buffer_float') ? T.HalfFloatType : T.UnsignedByteType;
   const cube = new T.WebGLCubeRenderTarget(probeSize, { type });
   const eye = new T.CubeCamera(0.03, 4000, cube);
   eye.position.set(0, 1.36, -2.08);
-  eye.update(renderer, scene);
-  const pmrem = new T.PMREMGenerator(renderer),
-    dark = scene.environment;
-  scene.environment = pmrem.fromCubemap(cube.texture).texture;
-  scene.environmentIntensity = 0.17;
-  dark.dispose();
-  pmrem.dispose();
-  cube.dispose();
+  try {
+    if (incremental) {
+      // Use Three's own face cameras. This non-XR probe has no mipmaps.
+      // Restore the target before every yield, including an interrupted load.
+      eye.updateMatrixWorld();
+      eye.coordinateSystem = renderer.coordinateSystem;
+      eye.updateCoordinateSystem();
+      for (const [face, camera] of eye.children.entries()) {
+        const previous = renderer.getRenderTarget();
+        try {
+          renderer.setRenderTarget(cube, face);
+          renderer.render(scene, camera);
+        } finally {
+          renderer.setRenderTarget(previous);
+        }
+        yield face + 1;
+      }
+      cube.texture.needsPMREMUpdate = true;
+    } else eye.update(renderer, scene);
+    const pmrem = new T.PMREMGenerator(renderer), dark = scene.environment;
+    try {
+      scene.environment = pmrem.fromCubemap(cube.texture).texture;
+      scene.environmentIntensity = 0.17;
+      dark.dispose();
+    } finally {
+      pmrem.dispose();
+    }
+  } finally {
+    cube.dispose();
+  }
 }
 
 // The bathroom mirror faces -Z. The mirror rectangle itself is the near plane
@@ -789,7 +811,9 @@ export function apartmentLight(model, box) {
   function reflect(mirror) {
     return (renderer, scene, camera, parts, sight) => {
       if (!dayExposure.value) {
-        captureApartment(renderer, scene);
+        // A paced first launch already replaced the blank probe. Cached
+        // launches and context restoration take the synchronous path.
+        if (scene.environment.isDataTexture) captureApartment(renderer, scene).next();
         invalidateSun ??= cacheSun(scene, sun, sight);
       }
       // Never meter a bright pixel or the reflected eye. The viewer's crossing
@@ -802,5 +826,5 @@ export function apartmentLight(model, box) {
       return mirror?.render(renderer, scene, camera, parts, sight);
     };
   }
-  return { prepare, shade, update: field.update, reflect, resizeSun };
+  return { prepare, shade, update: field.update, reflect, resizeSun, capture: captureApartment };
 }

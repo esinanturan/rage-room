@@ -132,7 +132,9 @@ export function frameRate(mode, resize, report) {
   }
 
   function tick(ms, draw, focused, busy = false) {
-    if (ms <= 0 || ms > 500) return reset();
+    // Embedded Chromium can deliver another callback for the same refresh.
+    if (ms === 0) return;
+    if (ms < 0 || ms > 500) return reset();
     elapsed += ms;
     if (draw && draw !== 'repeat') draws++;
     if (draw === 'room') active++;

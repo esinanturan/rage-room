@@ -94,16 +94,20 @@ export function controls({
   const locked = () => document.pointerLockElement === canvas;
   // A sandboxed frame can deny Pointer Lock. Once the player has clicked
   // to aim, use ordinary mouse moves and turn continuously near the edges.
-  let freeLook = false;
+  let freeLook = false, steering = false;
   const edge = new T.Vector2();
+  function steerAxis(offset) {
+    return Math.sign(offset) * clamp((Math.abs(offset) - 10) / 85, 0, 1);
+  }
   function clearEdge() {
     edge.set(0, 0);
   }
   function edgeSpeed(position, size) {
+    // Reach full speed before the boundary.
     if (position < 0 || position > size) return 0;
-    const band = Math.min(36, size * 0.08);
+    const band = Math.min(100, size * 0.16);
     if (!band) return 0;
-    return Math.max(0, 1 - (size - position) / band) - Math.max(0, 1 - position / band);
+    return clamp((position - size + band) / (band * 0.75), 0, 1) - clamp((band - position) / (band * 0.75), 0, 1);
   }
   let press, trigger, cancelLock;
   const pad = canvas.closest('#game')?.querySelector('#move-pad');
@@ -385,6 +389,7 @@ export function controls({
     return true;
   }
   function halt(keepMovement = false) {
+    steering = false;
     clearEdge();
     if (keepMovement !== true) {
       freeLook = false;
@@ -458,7 +463,7 @@ export function controls({
   }
   function step(dt) {
     if (!dt || !live()) return;
-    if (freeLook && edge.lengthSq()) turn(edge.x * dt * 2.2, edge.y * dt * 1.6);
+    if (freeLook && edge.lengthSq()) turn(edge.x * dt * 3, edge.y * dt * 1.9);
     if (
       !stick &&
       !keys.size &&
@@ -604,9 +609,18 @@ export function controls({
   canvas.addEventListener('pointermove', (e) => {
     if (e.pointerId === press?.id && !(e.buttons & 1)) releasePress();
     if (!live() || (e.pointerType === 'touch' ? e.pointerId !== press?.id : !e.isPrimary)) return;
+    // Play and Resume already focused the canvas. Allow immediate mouse
+    // look when the parent denied their lock request, without another click.
+    if (embedded && !freeLook && !press && !locked() && e.pointerType === 'mouse' &&
+        document.activeElement === canvas && document.hasFocus()) freeLook = true;
     if ((locked() || freeLook) && e.pointerType === 'mouse') {
       if (freeLook) {
-        edge.set(edgeSpeed(e.clientX, window.innerWidth), edgeSpeed(e.clientY, window.innerHeight));
+        const { innerWidth: w, innerHeight: h } = window;
+        if (steering) {
+          edge.set(steerAxis(e.clientX - w / 2), steerAxis(e.clientY - h / 2));
+          return;
+        }
+        edge.set(edgeSpeed(e.clientX, w), edgeSpeed(e.clientY, h));
       }
       if (!mouseLook(e)) {
         const samples = e.getCoalescedEvents?.();
@@ -628,7 +642,9 @@ export function controls({
       }
     }
   });
-  canvas.addEventListener('pointerleave', clearEdge);
+  canvas.addEventListener('pointerleave', () => {
+    if (!steering) clearEdge();
+  });
   canvas.addEventListener('pointercancel', clearEdge);
   canvas.addEventListener('pointerup', (e) => {
     if (e.pointerId !== press?.id) return;
@@ -645,6 +661,7 @@ export function controls({
   window.addEventListener('pointerup', cancelPointer);
   window.addEventListener('pointercancel', cancelPointer);
   document.addEventListener('pointerlockchange', () => {
+    steering = false;
     clearEdge();
     freeLook = false;
     if (!locked()) halt();
@@ -656,7 +673,15 @@ export function controls({
       halt();
       return;
     }
-    if (e.code === 'KeyR' && nextTrack) {
+    if (e.code === 'KeyC' && embedded && !locked() && !e.isComposing) {
+      // Cross-origin frames may miss mouseup outside the window, even with
+      // pointer capture. The focused frame still receives keyup or blur.
+      if (e.repeat) return;
+      e.preventDefault();
+      cancelLock?.();
+      clearEdge();
+      steering = freeLook = true;
+    } else if (e.code === 'KeyR' && nextTrack) {
       if (e.shiftKey || e.repeat || e.defaultPrevented || e.isComposing || document.hidden) return;
       e.preventDefault();
       nextTrack();
@@ -686,6 +711,10 @@ export function controls({
     'keyup',
     (e) => {
       keys.delete(e.code);
+      if (e.code === 'KeyC' && steering) {
+        steering = false;
+        clearEdge();
+      }
       if (e.code === 'Enter') stop('Enter');
       if (e.code === 'KeyE') room.textiles?.drapes.release();
     },

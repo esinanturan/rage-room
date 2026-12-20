@@ -6,7 +6,7 @@ import { addOvenLining } from '../physics/brittle.js';
 import { dressBedside } from './bedside.js';
 import { turnPorcelain, exposeCuts } from '../physics/porcelain.js';
 import { apartmentImages } from './apartment-images.js';
-import { buildStep, loadingStep, roomAsset, roomDownloads } from './apartment-load.js';
+import { buildStep, loadingStep, roomAsset, roomDownloads, yieldToBrowser } from './apartment-load.js';
 import { warmApartment } from './shader-warmup.js';
 import { preset, textureSize } from './quality.js';
 import { readPackedGeometry, cutCache } from './packed-geometry.js';
@@ -261,6 +261,7 @@ function shapeBlade(g, part) {
 
 export async function loadApartment(colors, renderer, lifetime, cache, entered) {
   const compatible = new URLSearchParams(location.search).get('compat') === '1';
+  const cold = !cache?.has(url('flat.json'));
   loadingStep('Downloading apartment layout…');
   const { pieces: source, lower, upper, eye, look, fov, studies, compression, assetBytes, texturePacks } = await roomAsset(
     url('flat.json'), async (response) => {
@@ -310,7 +311,7 @@ export async function loadApartment(colors, renderer, lifetime, cache, entered) 
   let warming, meter;
   function warm() {
     warming = warmApartment({
-      renderer, lifetime, signal: batch.signal, source, colors,
+      renderer, lifetime, signal: batch.signal, source, colors, cold,
       samples: preset(document.querySelector('#quality').value).samples,
       material, rig, light, textures, normals,
     }).finally(() => {
@@ -366,8 +367,8 @@ export async function loadApartment(colors, renderer, lifetime, cache, entered) 
   let slice = performance.now(), assembled = 0;
   for (const p of source) {
     if (p.shard) continue;
-    if (++assembled % 128 === 0 && performance.now() - slice >= 16) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+    if (++assembled % 32 === 0 && performance.now() - slice >= 10) {
+      await yieldToBrowser();
       slice = performance.now();
     }
     const g = p.geometry,
@@ -611,6 +612,10 @@ export async function loadApartment(colors, renderer, lifetime, cache, entered) 
     'oatBowl',
   ]);
   for (const [index, { material, geometry }] of pieces) {
+    if (index % 32 === 0 && performance.now() - slice >= 10) {
+      await yieldToBrowser();
+      slice = performance.now();
+    }
     if (material.defines.CITRUS) {
       // A pre-cut half and its thin coloured face share one radial pattern.
       const { id, role } = parts[index - 1],
@@ -626,6 +631,7 @@ export async function loadApartment(colors, renderer, lifetime, cache, entered) 
     const group = groups.get(parts[index - 1].nativePart);
     if (group) group.finish = (cuts) => exposeCuts(geometry, cuts, smooth);
   }
+  await yieldToBrowser();
   addOvenLining(parts, pieces, fragments);
   dressBedside(parts, pieces, fragments, regions, layout.placed, key);
   fragments.clear();
@@ -655,6 +661,7 @@ export async function loadApartment(colors, renderer, lifetime, cache, entered) 
     return mat;
   }
   const studio = {
+    cold,
     model,
     pieces,
     fragments,
@@ -665,6 +672,7 @@ export async function loadApartment(colors, renderer, lifetime, cache, entered) 
     scenery,
     continuous: true,
     prepare: light.prepare,
+    capture: light.capture,
     resizeSun: light.resizeSun,
     updateLight: light.update,
     reflect: light.reflect(mirror),

@@ -1,5 +1,6 @@
 import { PCFSoftShadowMap, WebGLRenderer } from 'three';
 import { play } from './play.js';
+import { sharedRoom } from './shared-room.js';
 import { loadingStep, readyWithin } from './apartment-load.js';
 
 const palette = {
@@ -23,6 +24,10 @@ export async function launch(cache, entered) {
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.enabled = true;
   const startup = new AbortController();
+  // Fetch guest history alongside the apartment, never from the speculative
+  // lobby. There is no physics world to mutate until play attaches it.
+  const joining = entered.then(({ app }) =>
+    !startup.signal.aborted && app?.me.role === 'GUEST' ? sharedRoom(app) : null);
   try {
     loadingStep('Loading apartment engine…');
     const { loadApartment } = await readyWithin(import('./apartment.js'));
@@ -45,9 +50,10 @@ export async function launch(cache, entered) {
         atlas: null,
         offsets: null,
       },
-      { qa: new URLSearchParams(location.search).has('qa'), audio, pause, app, renderer },
+      { qa: new URLSearchParams(location.search).has('qa'), audio, pause, app, renderer, joining: await joining },
     );
   } catch (error) {
+    joining.then((room) => room?.close());
     if (!document.querySelector('#lobby').inert) renderer.dispose();
     throw error;
   } finally {

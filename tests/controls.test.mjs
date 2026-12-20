@@ -357,6 +357,28 @@ test('an embedded player can aim without holding after denied lock, then operate
   assert.equal(attempts, 1);
 });
 
+test('holding C in an embedded room turns beyond the frame without using the tool', (t) => {
+  const { canvas, state, camera, tick } = scene(t, 0, true, true);
+  Object.assign(window, { innerWidth: 640, innerHeight: 480 });
+  state.continuous = true;
+  key('KeyC');
+  pointer(canvas, 'pointermove', 1, { buttons: 0, clientX: 425, clientY: 240 });
+  pointer(canvas, 'pointerleave');
+  tick(8);
+  const yaw = camera.rotation.y;
+  assert.ok(yaw < -0.2);
+  pointer(canvas, 'pointermove', 1, { buttons: 0, clientX: 215, clientY: 240 });
+  tick(4);
+  assert.ok(camera.rotation.y > yaw);
+  pointer(canvas, 'pointerleave');
+  key('KeyC', false);
+  assert.ok(!canvas.hasPointerCapture(1));
+  const stopped = camera.rotation.y;
+  tick(4);
+  assert.equal(camera.rotation.y, stopped);
+  assert.deepEqual(state.events, []);
+});
+
 test('a denied lock gives one fallback tap, unless input was halted in the meantime', (t) => {
   const { canvas, state, input } = scene(t);
   state.continuous = true;

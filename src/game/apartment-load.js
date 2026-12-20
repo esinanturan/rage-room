@@ -1,3 +1,9 @@
+// A resolved promise still runs ahead of input and paint. Yield a real task
+// even in a hidden iframe, where requestAnimationFrame can stop completely.
+export function yieldToBrowser() {
+  return globalThis.scheduler?.yield?.() ?? new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 export function loadingStep(text, detail = '', fraction) {
   const step = document.querySelector('#start .room-step');
   if (!step) return;

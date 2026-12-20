@@ -69,6 +69,15 @@ test('visible multiplayer observers shed load during bursts without upgrading or
   assert.deepEqual(changes, ['Low']);
 });
 
+test('duplicate iframe timestamps neither erase a sample nor inflate FPS', () => {
+  const { meter, readings } = session('Medium');
+  for (let i = 0; i < 30; i++) {
+    meter.tick(1000 / 60, 'room', true);
+    meter.tick(0, 'room', true);
+  }
+  assert.deepEqual(readings, [[60, false]]);
+});
+
 test('unchanged physics poses count as elapsed time but never as new frames', () => {
   const { meter, readings, changes } = session();
   for (let i = 0; i < 360; i++) meter.tick(1000 / 120, i % 2 ? 'repeat' : 'room', true);

@@ -255,7 +255,7 @@ function shadowPool(scene, count, direction = new T.Vector2(0.15, -0.11)) {
 
 // The visible foot of a splayed leg is not under the centre of its collision box.
 // Measure the sole once in bind space. Its contact travels with this joint until release.
-function floorContacts(parts) {
+function floorContacts(parts, byId) {
   const contacts = [],
     point = new T.Vector3(),
     bounds = new T.Box3();
@@ -264,7 +264,7 @@ function floorContacts(parts) {
     if (p.parent != null) {
       // Only the feet at the bottom of the object cast contact shadows on a
       // counter. A shade or a shard half-way up a vase is not another foot.
-      const bearing = parts.find((q) => q?.id === p.parent && q.contents.includes(p));
+      const bearing = byId.get(p.parent)?.find((q) => q.contents.includes(p));
       if (bearing && Math.abs(p.box.min.y - bearing.box.max.y) < 0.018 && Math.max(p.size.x, p.size.z) < 0.48)
         contacts.push({ p, size: p.size, level: p.box.min.y + 0.0015, bearing });
       continue;
@@ -304,7 +304,7 @@ export function createStructure(scene, room, chips, audio, camera) {
     chips.emit(hit, physicsTime);
     audio?.impact(hit);
   });
-  const soles = floorContacts(parts),
+  const soles = floorContacts(parts, byId),
     upright = new T.Quaternion();
   // Reserve one cut per architectural pane. A wrecked sofa must not reduce
   // a previously cracked window to one solid rectangular projectile.

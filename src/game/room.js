@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { yieldToBrowser } from './apartment-load.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { closeRoom, rearPlane } from '../render/envelope.js';
 import { surfaceShader, fractureShader, surfaceNormal } from '../materials/surfaces.js';
@@ -1110,9 +1111,9 @@ export async function buildRoom({
   let slice = performance.now();
   for (const spec of recipe.parts) {
     const done = parts.length - 1;
-    if (done % 64 === 0 && performance.now() - slice >= 16) {
+    if (done % 32 === 0 && performance.now() - slice >= 10) {
       progress(done, recipe.parts.length);
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await yieldToBrowser();
       slice = performance.now();
     }
     const { id } = spec,
@@ -1345,7 +1346,9 @@ export async function buildRoom({
   const compressed = new Set(),
     fringe = createFray(scene, byId),
     dents = createDents();
-  const textiles = studio?.continuous ? createTextiles(parts) : null;
+  if (studio?.continuous) await yieldToBrowser();
+  const textiles = studio?.continuous ? await createTextiles(parts, yieldToBrowser) : null;
+  if (studio?.continuous) await yieldToBrowser();
   const plaster = studio?.continuous ? createPlaster(parts, marks) : null;
   const furnishings = studio?.continuous ? createFurnishings(parts) : null;
   const devices = studio?.continuous ? createDevices(parts) : null;

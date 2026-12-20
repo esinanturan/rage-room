@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { createRng } from '../util/rng.js';
-import { createDrapes } from './drapes.js';
+import { prepareDrapes } from './drapes.js';
 import { createRug } from './rug.js';
 import { refine, refinedGeometry } from '../render/refine.js';
 import { stitch } from './cloth-net.js';
@@ -1234,12 +1234,28 @@ function panel(p, drapes, fibreMaterial, prepared) {
   };
 }
 
-export function createTextiles(parts) {
+// The simulator can construct a small fixture immediately. The full room
+// yields between authored garments, never halfway through a cloth solve.
+export function createTextiles(parts, yieldWork) {
+  const setup = prepareTextiles(parts);
+  function run() {
+    const start = performance.now();
+    for (;;) {
+      const step = setup.next();
+      if (step.done) return step.value;
+      if (yieldWork && performance.now() - start >= 10) return yieldWork().then(run);
+    }
+  }
+  return run();
+}
+
+function* prepareTextiles(parts) {
   const panels = new Map(),
     active = new Set(),
     soft = parts.filter((p) => p?.weave);
-  const drapes = createDrapes(parts, redraw),
-    wet = new Set();
+  const drapes = yield* prepareDrapes(parts, redraw);
+  yield;
+  const wet = new Set();
   const { snapshot, restore } = drapes;
   drapes.snapshot = () => {
     const state = snapshot();
@@ -1277,11 +1293,16 @@ export function createTextiles(parts) {
   // Prepare the seat off-scene. Keep the authored surface for rendering
   // and picking until an actual hit activates the deformable skin.
   const cushions = new WeakMap();
-  function prime(variants, triangle) {
+  async function prime(variants, triangle, yieldWork) {
+    let start = performance.now();
     for (const p of soft) {
       if (panels.has(p) || !needsPadding(p)) continue;
       const g = p.mesh.geometry;
       if (!cushions.has(g)) cushions.set(g, padding(g));
+      if (yieldWork && performance.now() - start >= 10) {
+        await yieldWork();
+        start = performance.now();
+      }
     }
     const printed = soft.find((p) => p.mesh.material.map);
     if (printed) variants.add(new T.Mesh(triangle, fibreMaterial(printed.mesh.material.map)));
@@ -1300,7 +1321,10 @@ export function createTextiles(parts) {
   // Even the first touch of the cover moves the mattress. Refine its skin
   // alongside the two-skin grids before uploading their vertex streams.
   for (const p of soft)
-    if (drapes.vertices(p) || p.role === 'mattress') panels.set(p, panel(p, drapes, fibreMaterial));
+    if (drapes.vertices(p) || p.role === 'mattress') {
+      panels.set(p, panel(p, drapes, fibreMaterial));
+      yield;
+    }
   // The authored pleats already dip into the cushion. Publish a fitted
   // query/render skin before the first hit, without changing pattern space.
   for (const p of soft)
@@ -1308,6 +1332,7 @@ export function createTextiles(parts) {
       const cloth = redraw(p);
       cloth.draw(0);
       active.delete(cloth);
+      yield;
     }
   function shake(parent, time, h) {
     if (time !== undefined) drapes.shake(parent, h);

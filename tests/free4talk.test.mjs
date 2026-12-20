@@ -125,6 +125,94 @@ test('owner resolves inputs, pages late joins, and rejects old-round actions', (
   assert.equal(b.sent.at(-1)[0].data, stale);
 });
 
+test('a late guest fetches during loading and paces history without dropping live events', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const b = frame(), world = game();
+  b.ready(guest);
+  const client = sharedRoom(b.app);
+  const apply = world.apply;
+  world.apply = (...args) => { now += 2; apply(...args); };
+  const entry = (n) => ({ id: owner.id, action: { n } });
+  const deliver = (msg) => b.receive('MESSAGE', { round: 'initial', ...msg }, owner.id);
+  deliver({ type: 'page', at: 0, total: 5, entries: [entry(0), entry(1), entry(2)], done: false });
+  t.mock.timers.tick(25);
+  assert.equal(b.sent.at(-1)[0].data.at, 3);
+  deliver({ type: 'page', at: 3, total: 5, entries: [entry(3), entry(4)], done: true });
+  assert.equal(client.count, 0);
+  client.attach(world);
+  assert.ok(client.count < 5);
+  assert.equal(client.synced, false);
+  deliver({ type: 'event', at: 5, entry: entry(5) });
+  deliver({ type: 'event', at: 5, entry: entry(5) });
+  t.mock.timers.tick(17);
+  t.mock.timers.tick(17);
+  t.mock.timers.tick(17);
+  assert.equal(client.synced, true);
+  assert.deepEqual(world.hits, Array.from({ length: 6 }, (_, i) => [owner.id, i, i, i !== 5]));
+});
+
+test('the loading screen drains prefetched history and actions arriving while it yields', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const b = frame(), world = game();
+  b.ready(guest);
+  const client = sharedRoom(b.app);
+  const entry = (n) => ({ id: owner.id, action: { n } });
+  const deliver = (msg) => b.receive('MESSAGE', { round: 'first', ...msg }, owner.id);
+  deliver({ type: 'page', at: 0, entries: [entry(0), entry(1)], total: 2, done: true });
+  const apply = world.apply, progress = [];
+  world.apply = (...args) => { now += 4; apply(...args); };
+  await client.attach(world, async (done, total) => {
+    progress.push([done, total]);
+    assert.equal(client.synced, false);
+    if (done === 1) deliver({ type: 'event', at: 2, entry: entry(2) });
+  });
+  assert.deepEqual(progress, [[1, 2], [2, 3], [3, 3]]);
+  assert.equal(client.synced, true);
+  deliver({ type: 'event', at: 3, entry: entry(3) });
+  assert.deepEqual(world.hits, [0, 1, 2, 3].map(i => [owner.id, i, i, i !== 3]));
+});
+
+test('owner restart discards a partly applied history and cancels pending replay', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const b = frame(), world = game();
+  b.ready(guest);
+  const apply = world.apply;
+  world.apply = (...args) => { now += 6; apply(...args); };
+  const client = sharedRoom(b.app, world);
+  const entries = [0, 1, 2].map(n => ({ id: owner.id, action: { n } }));
+  const page = { type: 'page', at: 0, entries, done: true, round: 'old' };
+  b.receive('MESSAGE', page, owner.id);
+  assert.equal(client.count, 1);
+  b.receive('MESSAGE', { type: 'round', round: 'new' }, owner.id);
+  b.receive('MESSAGE', page, owner.id);
+  t.mock.timers.tick(20);
+  assert.deepEqual(world.hits, []);
+  assert.equal(client.count, 0);
+  b.receive('MESSAGE', { ...page, entries: [], round: 'new' }, owner.id);
+  assert.equal(client.synced, true);
+});
+
+test('a failed guest launch cancels pending downloads and ignores later room messages', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const b = frame();
+  b.ready(guest);
+  const client = sharedRoom(b.app);
+  t.mock.timers.tick(1);
+  const sent = b.sent.length;
+  client.close();
+  b.receive('MESSAGE', { type: 'round', round: 'new' }, owner.id);
+  b.receive('PARTICIPANT_LIST', [guest]);
+  b.receive('PARTICIPANT_LIST', list);
+  t.mock.timers.tick(4000);
+  assert.equal(b.sent.length, sent);
+});
+
 test('movement uses UDP, idling backs off, and an empty room receives nothing', () => {
   const a = frame();
   a.ready(owner);

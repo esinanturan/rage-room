@@ -33,8 +33,9 @@ export function connectFree4Talk(frame) {
       signal?.addEventListener('abort', () => listeners.delete(fn), { once: true });
       if (ready) fn();
     },
-    receive(fn) {
+    receive(fn, signal) {
       messages.add(fn);
+      signal?.addEventListener('abort', () => messages.delete(fn), { once: true });
     },
     send(ids, data, protocol = 'TCP') {
       if (!ready) return;

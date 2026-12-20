@@ -55,6 +55,9 @@ if (app) {
   const status = document.querySelector('#room-status');
   status.hidden = false;
   status.textContent = 'Connecting to Free4Talk…';
+  document.querySelector('#look-help').textContent = 'Mouse, hold C to steer, or arrow keys';
+  document.querySelector('#mouse-help').textContent =
+    'Move to aim. Hold C and move the mouse away from the centre to keep turning. Release C to stop.';
   document.querySelector('#undo-help').textContent = 'Only the owner can restart the shared room. Undo is off.';
   app.watch(() => {
     openLobby();
