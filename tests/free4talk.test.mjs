@@ -142,6 +142,25 @@ test('movement uses UDP, idling backs off, and an empty room receives nothing', 
   assert.deepEqual(a.app.members, [owner]);
 });
 
+test('tool changes and trigger edges travel with poses even when the camera stays still', () => {
+  const a = frame();
+  a.ready(owner);
+  const host = sharedRoom(a.app, game());
+  const read = () => [0, 1, 0, 0, 0, 0, 1];
+  const before = a.sent.length;
+  host.step(100, read, 'mallet', false);
+  host.step(200, read, 'spray', false, 3);
+  host.step(300, read, 'spray', true, 3);
+  host.step(400, read, 'spray', true, 3);
+  host.step(500, read, 'spray', true, 5);
+  host.step(600, read, 'spray', false, 5);
+  const packets = a.sent.slice(before).map(([{ data }]) => [data.tool, data.active, data.color]);
+  assert.deepEqual(packets, [
+    ['mallet', false, undefined], ['spray', false, 3], ['spray', true, 3],
+    ['spray', true, 5], ['spray', false, 5],
+  ]);
+});
+
 test('a guest recovers a missing action only from the current owner', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const b = frame();

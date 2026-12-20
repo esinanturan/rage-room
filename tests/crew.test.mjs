@@ -59,6 +59,40 @@ test('unseen movement stays cheap, including transitions into and out of view', 
   assert.equal(crew.step(1), false);
 });
 
+test('all six tools share suit draws, follow the wrist and clear old silhouettes on a swap', () => {
+  const { crew, scene } = setup();
+  const frame = { width: 1600, height: 1000, scissor: new T.Vector4() };
+  const geometry = () => scene.children.flatMap((m) => [...m.instanceMatrix.array.slice(0, m.count * 16)]);
+  let prior;
+  for (const tool of ['axe', 'mallet', 'pry', 'saw', 'drill', 'spray']) {
+    crew.pose('a', pose(0, -3), tool, false, 1);
+    assert.ok(crew.step(0.016));
+    assert.equal(crew.prepare(frame), false);
+    const carry = geometry();
+    assert.equal(scene.children.length, 4);
+    assert.ok(carry.length > 17 * 16);
+    assert.notDeepEqual(carry, prior);
+    prior = carry;
+    crew.pose('a', pose(0, -3), tool, true, 1);
+    assert.ok(crew.step(0.12));
+    assert.ok(crew.prepare(frame));
+    assert.notDeepEqual(geometry(), carry);
+    crew.pose('a', pose(0, -3), tool, false, 1);
+    crew.step(1);
+    crew.prepare();
+    assert.deepEqual(geometry(), carry);
+    assert.equal(crew.step(0.1), false);
+  }
+  const colors = () => scene.children.map((m) => m.instanceColor?.array.slice());
+  const before = colors();
+  crew.pose('a', pose(0, -3), 'spray', false, 4);
+  crew.step(0.016);
+  crew.prepare();
+  assert.notDeepEqual(colors(), before);
+  crew.pose('a', pose(0, -3), '__proto__', false);
+  assert.equal(crew.step(0.016), false);
+});
+
 test('suit batches follow joins, motion, near-camera hiding and departures', () => {
   const { crew, scene } = setup();
   const batches = () => scene.children.filter((m) => m.visible && m.isInstancedMesh);

@@ -33,6 +33,42 @@ test('graphics presets resize all passes while preserving the camera and origina
   }
 });
 
+test('burst smoothing keeps full resolution, uses fresh depth and restores MSAA and scissor bounds', () => {
+  const camera = new T.PerspectiveCamera();
+  const renderer = {
+    capabilities: { maxSamples: 4 },
+    setRenderTarget() {},
+    setScissor() {},
+    setScissorTest() {},
+    render({ material: { uniforms } }) {
+      assert.equal(uniforms.picture.value, lighting.frame.texture);
+      assert.equal(uniforms.zBuffer.value, lighting.frame.depthTexture);
+      assert.equal(uniforms.smoothEdges.value, lighting.frame.samples === 0);
+    },
+  };
+  const lighting = contactLighting(renderer, camera, preset('High'), true);
+  const full = lighting.frame;
+  lighting.crop(800, 1000);
+  assert.equal(lighting.selectFrame(true), true);
+  const burst = lighting.frame;
+  assert.deepEqual([burst.width, burst.height, burst.samples], [1600, 1000, 0]);
+  lighting.prepareFrame(false);
+  assert.deepEqual(burst.scissor.toArray(), [302, 0, 996, 1000]);
+  lighting.finish(new T.Vector3());
+  assert.equal(lighting.selectFrame(true), false);
+  assert.equal(lighting.selectFrame(false), true);
+  assert.equal(lighting.frame, full);
+  lighting.crop(1600, 1000);
+  lighting.prepareFrame(false);
+  assert.equal(full.scissorTest, false);
+  lighting.finish(new T.Vector3());
+  lighting.selectFrame(true);
+  assert.equal(lighting.frame, burst);
+  lighting.resize(preset('Ultra High'));
+  assert.equal(lighting.selectFrame(true), false);
+  assert.equal(lighting.frame.samples, 4);
+});
+
 test('switching shadow quality resizes the existing target and restores full resolution', () => {
   const scene = new T.Scene();
   const light = apartmentLight(scene, [-2, 2, -4, 9, 3]);

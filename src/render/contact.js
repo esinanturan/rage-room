@@ -14,6 +14,7 @@ const depth = `
 const horizon = `
   #ifdef APARTMENT
     uniform vec4 worldX;
+    uniform vec2 traceInset;
     const float radiusMetres=.28,falloff=.28*.28;
     uniform sampler2D picture,glow;
     vec3 scatterAt(vec2 uv){
@@ -36,7 +37,7 @@ const horizon = `
         if(q.z>=-clipRange.x||t>.78)break;
         vec2 pixel=.5*resolution+focal*q.xy/-q.z;
         vec2 uv=pixel/resolution;
-        vec2 margin=min(uv,1.-uv);
+        vec2 margin=min(uv,1.-uv)-traceInset;
         float border=min(margin.x,margin.y);
         if(border<=0.)break;
         float gap=-q.z-distanceAt(pixel);
@@ -158,7 +159,25 @@ const composite = `
   uniform sampler2D picture, contacts;
   #ifdef APARTMENT
     uniform vec3 shutter;
-    uniform bool travelling;
+    uniform bool travelling, smoothEdges;
+    // During a burst the room has one sample per pixel. Smooth high-contrast
+    // contours along their tangent, leaving flat regions and fine detail alone.
+    float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
+    vec3 edgeColor(vec2 uv,vec3 center){
+      vec2 stepUV=1./resolution;
+      float a=luma(textureLod(picture,uv-stepUV,0.).rgb);
+      float b=luma(textureLod(picture,uv+vec2(stepUV.x,-stepUV.y),0.).rgb);
+      float c=luma(textureLod(picture,uv+vec2(-stepUV.x,stepUV.y),0.).rgb);
+      float d=luma(textureLod(picture,uv+stepUV,0.).rgb);
+      float low=min(min(a,b),min(c,d)),high=max(max(a,b),max(c,d));
+      if(high-low<max(.012,high*.16))return center;
+      vec2 dir=vec2(a+b-c-d,b+d-a-c);
+      float span=max(abs(dir.x),abs(dir.y));
+      if(span<.5*(high-low))return center;
+      vec2 stepEdge=dir*(.75/span)*stepUV;
+      vec3 pair=.5*(textureLod(picture,uv-stepEdge,0.).rgb+textureLod(picture,uv+stepEdge,0.).rgb);
+      return mix(center,pair,.65);
+    }
   #endif
   void main(){
     vec2 pixel=gl_FragCoord.xy;
@@ -200,6 +219,9 @@ const composite = `
     vec2 uv=pixel/resolution;
     vec3 lit=texture2D(picture,uv).rgb;
     #ifdef APARTMENT
+      // On an unbroken surface the four spatial weights total 1.3924.
+      // Only inspect colour neighbours at a depth discontinuity.
+      if(smoothEdges && weight<1.37)lit=edgeColor(uv,lit);
       // Reproject a short shutter interval using the existing eye-space depth.
       // Keep the point of aim crisp. At a silhouette only sample its own layer.
       if(travelling){
@@ -259,6 +281,8 @@ export function contactLighting(renderer, camera, quality, apartment = false) {
   };
   const glow = apartment ? new T.WebGLRenderTarget(width / 8, height / 8, { depthBuffer: false }) : null;
   if (apartment) {
+    uniforms.smoothEdges = { value: false };
+    uniforms.traceInset = { value: new T.Vector2() };
     uniforms.shutter = { value: new T.Vector3() };
     uniforms.travelling = { value: false };
     uniforms.worldX = { value: new T.Vector4() };
@@ -282,10 +306,55 @@ export function contactLighting(renderer, camera, quality, apartment = false) {
   const bright = apartment ? pass(highlights) : null;
   const simple = apartment ? pass(direct) : null;
   let useContacts = !apartment || quality.contacts;
+  let burstFrame, current = frame;
+  let insetX = 0, insetY = 0;
+  // CSS centres the fixed-aspect canvas and clips the overflow. Keep the
+  // exact camera, centre ray and texel grid, including a border for the
+  // 94px horizon search, glow, and depth-weighted upsampling.
+  function crop(width, height) {
+    if (!apartment || width <= 0 || height <= 0) return;
+    const scale = Math.max(width / frame.width, height / frame.height);
+    insetX = Math.max(0, Math.floor((frame.width - width / scale) / 2) - 2);
+    insetY = Math.max(0, Math.floor((frame.height - height / scale) / 2) - 2);
+    const x = Math.max(0, (insetX >> 1) - 2), y = Math.max(0, (insetY >> 1) - 2);
+    mask.scissor.set(x, y, mask.width - 2 * x, mask.height - 2 * y);
+    mask.scissorTest = x + y > 0;
+  }
+  function prepareFrame(partial) {
+    const pad = useContacts ? 96 : 0;
+    const x = Math.max(0, insetX - pad), y = Math.max(0, insetY - pad);
+    // Reflection taps fan out by up to four pixels around a crossing.
+    if (apartment) uniforms.traceInset.value.set(x ? (x + 4) / frame.width : 0, y ? (y + 4) / frame.height : 0);
+    if (!partial) current.scissor.set(x, y, frame.width - 2 * x, frame.height - 2 * y);
+    current.scissorTest = !!partial || x + y > 0;
+  }
+  // Keep both targets warm. Changing samples on an allocated framebuffer
+  // would otherwise require tearing down its colour and depth attachments.
+  function selectFrame(busy) {
+    const smooth = apartment && busy && useContacts && frame.samples > 0 && frame.width <= 1600;
+    if (smooth && !burstFrame) {
+      burstFrame = new T.WebGLRenderTarget(frame.width, frame.height, {
+        depthTexture: new T.DepthTexture(frame.width, frame.height, zBuffer.type),
+        colorSpace: frame.texture.colorSpace,
+      });
+    }
+    const next = smooth ? burstFrame : frame;
+    if (next === current) return false;
+    current = next;
+    uniforms.picture.value = current.texture;
+    uniforms.zBuffer.value = current.depthTexture;
+    uniforms.smoothEdges.value = smooth;
+    return true;
+  }
   function resize({ width, height, samples, contacts }) {
+    selectFrame(false);
+    burstFrame?.dispose();
+    burstFrame = null;
     frame.setSize(width, height);
     frame.samples = Math.min(samples, renderer.capabilities.maxSamples);
     mask.setSize(width / 2, height / 2);
+    insetX = insetY = 0;
+    mask.scissorTest = false;
     glow?.setSize(width / 8, height / 8);
     uniforms.resolution.value.set(width, height);
     uniforms.focal.value = height * 0.5 * camera.projectionMatrix.elements[5];
@@ -297,7 +366,12 @@ export function contactLighting(renderer, camera, quality, apartment = false) {
   function resolve() {
     renderer.setRenderTarget(null);
     triangle.material = useContacts ? combine : simple;
+    if (insetX || insetY) {
+      renderer.setScissor(insetX, insetY, frame.width - 2 * insetX, frame.height - 2 * insetY);
+      renderer.setScissorTest(true);
+    }
     renderer.render(triangle, camera);
+    if (insetX || insetY) renderer.setScissorTest(false);
   }
   function finish(travel) {
     if (!useContacts) return resolve();
@@ -321,5 +395,15 @@ export function contactLighting(renderer, camera, quality, apartment = false) {
     renderer.render(triangle, camera);
     resolve();
   }
-  return { frame, finish, resolve, resize };
+  return {
+    get frame() {
+      return current;
+    },
+    selectFrame,
+    crop,
+    prepareFrame,
+    finish,
+    resolve,
+    resize,
+  };
 }

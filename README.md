@@ -51,7 +51,7 @@ The FPS counter starts enabled. It shows the actual render rate and the current 
 | High | 1600 × 1000 | 4096 × 2048 | Up to 4× | On |
 | Ultra High | 2048 × 1280 | 4096 × 2048 | Up to 4× | On |
 
-High preserves the original rendering settings. For slower devices try Medium first, then Low or XLow. XLow skips screen-space contact shading, reflections, glow and motion blur. The mirror, collision geometry, physics and multiplayer interactions stay active in every mode. The initial apartment download is the same for all presets.
+Medium and High switch from multisampling to a lighter edge filter while debris is moving after an impact. This keeps the preset resolution and lighting, though some edges can look sharper or more jagged. Ultra High keeps multisampling throughout. XLow skips screen-space contact shading, reflections, glow and motion blur. The mirror, collision geometry, physics and multiplayer interactions stay active in every mode. The initial apartment download is the same for all presets.
 
 Rapier runs two 120 Hz steps per simulation tick on every preset. With 64 or more awake chips, continuous collision detection stops fast bodies at their first impact in each step. A rebound can continue on the next step. The usual three collision passes return as the pile settles.
 
@@ -61,7 +61,9 @@ To play on different devices, open your Free4Talk room with `?app-store-dev=true
 
 Opening the game in its own tab starts single-player mode. Inside a Free4Talk room, the owner opens **App Store → Rage Room → Start**, then presses **Play**. Guests click the app icon on the owner's participant tile and press **Play** to join the same apartment. Move away from the shared spawn point to see each other's work suits. Pause to see the app participants, their suit colors and their roles. Free4Talk handles voice.
 
-Switching windows or tabs in Free4Talk releases held controls and keeps the game running. Click the game to recapture the mouse. Use Esc or the pause button to pause your own view and audio while the app continues to receive events.
+Switching windows or tabs in Free4Talk releases held controls and keeps the game running. Click the game once to resume mouse-look. If the iframe blocks mouse capture, move the cursor inside the game to aim without holding a button. Rest it near an edge to keep turning, then move it inward to stop. The centre dot remains your aim point. Use Esc or the pause button to pause your own view and audio while the app continues to receive events.
+
+Each suit carries its player's selected tool, including the chosen paint colour on the spray can. Tool changes and trigger movements travel with the camera pose. The remote wrist swings hand tools and raises powered tools while the trigger is held.
 
 The owner can restart the apartment for everyone. Undo is disabled during shared play. The owner leaving ends the round. Guests wait for the owner to return and start again.
 

@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { validPose } from './shared-contacts.js';
+import { animateTool, equip } from './crew-tools.js';
 
 function suitColor(id) {
   const hue = Array.from(id).reduce((v, c) => (v * 31 + c.charCodeAt(0)) % 360, 0);
@@ -70,7 +71,7 @@ export function createCrew(scene, camera) {
   const front = new T.Frustum(),
     mirror = new T.Frustum(),
     clip = new T.Matrix4();
-  const bounds = new T.Sphere(new T.Vector3(), 1.14);
+  const bounds = new T.Sphere(new T.Vector3(), 1.85);
   let reflected = false;
   function views(eye) {
     front.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
@@ -184,9 +185,10 @@ export function createCrew(scene, camera) {
     root.visible = false;
     root.add(head);
     root.position.copy(pos);
-    function part(parent, material, x, y, z, w, h, d, rounded = false) {
+    function part(parent, material, x, y, z, w, h, d, rounded = false, tilt = 0) {
       const batch = batches[material === visor ? 2 : material === stripe ? 3 : rounded ? 0 : 1];
       const local = new T.Matrix4().makeScale(w, rounded ? h / 2 : h, d).setPosition(x, y, z);
+      if (tilt) local.makeRotationX(tilt).scale(new T.Vector3(w, h, d)).setPosition(x, y, z);
       parts.push({ parent, local, color: material.isColor ? material : null, batch });
     }
     part(root, suit, 0, -0.44, 0, 0.4, 0.72, 0.26, true);
@@ -210,8 +212,14 @@ export function createCrew(scene, camera) {
       part(leg, stripe, 0, -0.56, 0, 0.156, 0.034, 0.17);
       part(leg, rubber, 0, -0.75, -0.034, 0.175, 0.14, 0.26);
     }
+    const wrist = new T.Group();
+    wrist.position.set(0, -0.55, 0);
+    arms[1].add(wrist);
     for (const batch of batches) batch.perSuit ??= parts.filter((part) => part.batch === batch).length;
-    return { root, head, legs, arms, parts, pos, yaw: 0, pitch: 0, phase: 0, swing: 0, stride: 0 };
+    return {
+      root, head, legs, arms, parts, pos, wrist, part, bodyCount: parts.length,
+      yaw: 0, pitch: 0, phase: 0, swing: 0, stride: 0, power: 0, active: false,
+    };
   }
   function remove(id) {
     players.delete(id);
@@ -223,7 +231,7 @@ export function createCrew(scene, camera) {
     members(ids) {
       for (const id of players.keys()) if (!ids.includes(id)) remove(id);
     },
-    pose(id, pose) {
+    pose(id, pose, tool, active, color) {
       if (!validPose(pose)) return;
       let player = players.get(id);
       if (!player) {
@@ -235,10 +243,16 @@ export function createCrew(scene, camera) {
       player.yaw = angles.y;
       player.pitch = angles.x;
       player.seen = performance.now();
+      equip(player, tool, color);
+      if (active === true && !player.active && !player.motor) player.swing = 1;
+      player.active = active === true;
     },
-    hit(id) {
+    hit(id, tool, color) {
       const player = players.get(id);
-      if (player) player.swing = 1;
+      if (!player || tool === 'door') return;
+      equip(player, tool, color);
+      if (player.motor) player.power = 1;
+      else if (!player.swing) player.swing = 1;
     },
     step(dt) {
       let changed = false;
@@ -251,6 +265,14 @@ export function createCrew(scene, camera) {
           continue;
         }
         const { root, head, pos, legs, arms } = p;
+        if (p.equipped) {
+          // The previous silhouette has a different set of pieces. Invalidate
+          // the crop and re-pack colours for players following this one.
+          for (const batch of batches)
+            batch.perSuit = Math.max(batch.perSuit, p.parts.filter((part) => part.batch === batch).length);
+          colorsChanged = removed = true;
+        }
+        if (now - p.seen > 1400) p.active = false;
         const distance = root.position.distanceTo(pos);
         const yaw = T.MathUtils.euclideanModulo(p.yaw - root.rotation.y + Math.PI, 2 * Math.PI) - Math.PI;
         const visible = camera.position.distanceToSquared(pos) > 0.32;
@@ -259,11 +281,15 @@ export function createCrew(scene, camera) {
           distance < 0.001 &&
           Math.abs(yaw) < 0.002 &&
           Math.abs(head.rotation.x - p.pitch) < 0.002 &&
+          !p.equipped &&
+          !(p.motor && p.active) &&
+          !p.power &&
           !p.swing &&
           p.stride < 0.002
         )
           continue;
         dirty = p.changed = true;
+        p.equipped = false;
         changed ||= inView(root);
         if (root.visible !== visible) colorsChanged = true;
         root.visible = visible;
@@ -273,11 +299,13 @@ export function createCrew(scene, camera) {
         head.rotation.x += k * (p.pitch - head.rotation.x);
         p.phase += distance * k * 4.3;
         p.stride += k * (Math.min(0.48, distance * 3) - p.stride);
-        p.swing = Math.max(0, p.swing - dt * 3);
+        p.swing = Math.max(0, p.swing - dt * 2);
+        p.power = p.motor && p.active ? Math.min(1, p.power + dt * 6) : Math.max(0, p.power - dt * 4);
         for (let i = 0; i < 2; i++) {
           legs[i].rotation.x = Math.sin(p.phase) * p.stride * (i ? 1 : -1);
           arms[i].rotation.x = 0.16 - legs[i].rotation.x + (i ? 1.6 * p.swing : 0);
         }
+        if (p.tool) animateTool(p, now);
       }
       return changed;
     },

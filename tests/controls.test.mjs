@@ -36,7 +36,7 @@ function surface() {
     hasPointerCapture: (id) => captured.has(id),
   });
 }
-function scene(t, yaw = 0, reduced = true) {
+function scene(t, yaw = 0, reduced = true, embedded = false) {
   globalThis.document = new EventTarget();
   globalThis.window = Object.assign(new EventTarget(), { matchMedia: () => ({ matches: reduced }) });
   t.after(() => {
@@ -57,6 +57,7 @@ function scene(t, yaw = 0, reduced = true) {
   const state = { live: true, continuous: false, moves: 0, events: [], steps: [] };
   const input = controls({
     canvas,
+    embedded,
     room,
     camera,
     live: () => state.live,
@@ -320,6 +321,40 @@ test('single actions stay on tap or Enter; dragging never counts as a tap', (t) 
     [0.5, 0.5],
     [0.5, 0.5],
   ]);
+});
+
+test('an embedded player can aim without holding after denied lock, then operate and release tools', (t) => {
+  const { canvas, state, camera, tick } = scene(t, 0, true, true);
+  Object.assign(window, { innerWidth: 640, innerHeight: 480 });
+  let attempts = 0;
+  canvas.requestPointerLock = () => {
+    attempts++;
+    throw new Error('sandboxed');
+  };
+  const click = () => {
+    pointer(canvas, 'pointerdown');
+    pointer(canvas, 'pointerup');
+  };
+  click();
+  assert.deepEqual(state.events, []);
+  pointer(canvas, 'pointermove', 1, { buttons: 0, movementX: 45, clientX: 635 });
+  const yaw = camera.rotation.y;
+  assert.ok(yaw < -0.1);
+  tick(4);
+  assert.ok(camera.rotation.y < yaw);
+  pointer(canvas, 'pointerleave');
+  const stopped = camera.rotation.y;
+  tick(4);
+  assert.equal(camera.rotation.y, stopped);
+  click();
+  state.continuous = true;
+  pointer(canvas, 'pointerdown');
+  assert.deepEqual(state.events, [[0.5, 0.5], [0.5, 0.5]]);
+  send(window, 'blur');
+  assert.equal(state.events.at(-1), 'up');
+  pointer(canvas, 'pointermove', 1, { buttons: 0, movementX: 55 });
+  assert.equal(camera.rotation.y, stopped);
+  assert.equal(attempts, 1);
 });
 
 test('a denied lock gives one fallback tap, unless input was halted in the meantime', (t) => {

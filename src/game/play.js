@@ -107,6 +107,10 @@ export async function play(data, { qa, audio, pause, app }) {
     data.room.studio?.continuous ? 4000 : 30,
   );
   const contact = contactLighting(renderer, camera, quality, data.room.studio?.continuous);
+  function fitView() {
+    contact.crop(window.innerWidth, window.innerHeight);
+    dirty = true;
+  }
   const resizeSun = (mode) => {
     const width = Math.min(mode.shadowWidth, renderer.capabilities.maxTextureSize);
     if (data.room.studio?.resizeSun?.(width)) renderer.shadowMap.needsUpdate = true;
@@ -188,6 +192,8 @@ export async function play(data, { qa, audio, pause, app }) {
     pushes = 0,
     raf = 0,
     frozen = 0;
+  fitView();
+  window.addEventListener('resize', fitView);
   const can = createCan(swing, audio);
   let sprayUntil = 0;
 
@@ -549,6 +555,7 @@ export async function play(data, { qa, audio, pause, app }) {
   }
   const input = controls({
     canvas,
+    embedded: !!app,
     room,
     camera,
     move,
@@ -710,8 +717,8 @@ export async function play(data, { qa, audio, pause, app }) {
     (next) => {
       renderer.setSize(next.width, next.height, false);
       contact.resize(next);
+      fitView();
       resizeSun(next);
-      dirty = true;
     },
     running,
   );
@@ -723,7 +730,11 @@ export async function play(data, { qa, audio, pause, app }) {
     // without rebuilding the coarse light field for every moving thread.
     const relight = renderer.shadowMap.needsUpdate;
     if (lit && room.textiles?.tick(clock)) renderer.shadowMap.needsUpdate = true;
-    const reuse = crewOnly && lit && !mist && !hadMist && !chips.fluttering && !renderer.shadowMap.needsUpdate;
+    // A different target has no valid pixels outside the avatar scissor.
+    const switched = contact.selectFrame(
+      lit && (chips.size > 0 || structure.count > 0) && (clock - mostRecent < 5.9 || structure.awake),
+    );
+    const reuse = crewOnly && !switched && lit && !mist && !hadMist && !chips.fluttering && !renderer.shadowMap.needsUpdate;
     const partial = crew?.prepare(reuse ? contact.frame : null);
     hadMist = !!mist;
     if (lit) {
@@ -733,7 +744,7 @@ export async function play(data, { qa, audio, pause, app }) {
         const mirror = data.room.studio?.reflect?.(renderer, scene, camera, room.parts, sight);
         crew?.views(mirror);
       }
-      contact.frame.scissorTest = !!partial;
+      contact.prepareFrame(partial);
       renderer.setRenderTarget(contact.frame);
     }
     // Keep the vapour in the depth-tested room pass, out of the mirror,
@@ -778,7 +789,7 @@ export async function play(data, { qa, audio, pause, app }) {
       return;
     }
     input.step(dt);
-    shared?.step(at, readPose);
+    shared?.step(at, readPose, tool, !!(current || held), tool === 'spray' ? can.selected.color : undefined);
     // Avatars can change the picture but never the reticle's pick target.
     const crewMoved = crew?.step(dt);
     poseTime += dt;
@@ -1011,7 +1022,7 @@ export async function play(data, { qa, audio, pause, app }) {
       resolve: contacts.resolve,
       apply(entry, ordinal, replay) {
         contacts.apply(entry, ordinal, replay);
-        if (!replay) crew.hit(entry.id);
+        if (!replay) crew.hit(entry.id, entry.action.tool, entry.action.color);
       },
       reset() {
         contacts.clear();

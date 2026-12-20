@@ -18,7 +18,10 @@ export function sharedRoom(app, game) {
     retry,
     lastPose = 0,
     lastSent = 0,
-    previous;
+    previous,
+    previousTool,
+    previousActive,
+    previousColor;
   const hosting = () => owner != null && owner === self;
   function status() {
     const host = hosting();
@@ -76,7 +79,7 @@ export function sharedRoom(app, game) {
   }
   app.receive((from, msg) => {
     if (msg.type === 'pose' && synced && msg.round === round) {
-      if (allowed(from, 'pose', 35)) game.pose(from, msg.pose);
+      if (allowed(from, 'pose', 35)) game.pose(from, msg.pose, msg.tool, msg.active, msg.color);
       return;
     }
     if (hosting()) {
@@ -151,16 +154,23 @@ export function sharedRoom(app, game) {
       reset(crypto.randomUUID());
       return true;
     },
-    step(at, readPose) {
+    step(at, readPose, tool, active, color) {
       if (!synced || at - lastPose < 100) return;
       lastPose = at;
       if (!peers.length) return;
       const pose = readPose();
       // Stationary players need just a heartbeat to keep their suit visible.
-      if (previous && at - lastSent < 1000 && pose.every((v, i) => Math.abs(v - previous[i]) < 0.001)) return;
+      if (
+        previous && at - lastSent < 1000 &&
+        previousTool === tool && previousActive === active && previousColor === color &&
+        pose.every((v, i) => Math.abs(v - previous[i]) < 0.001)
+      ) return;
       previous = pose;
+      previousTool = tool;
+      previousActive = active;
+      previousColor = color;
       lastSent = at;
-      app.send(peers, { type: 'pose', round, pose }, 'UDP');
+      app.send(peers, { type: 'pose', round, pose, tool, active, color }, 'UDP');
     },
     get count() {
       return count;

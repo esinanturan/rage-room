@@ -56,6 +56,7 @@ export function controls({
   move,
   footstep,
   nextTrack,
+  embedded = false,
   live = () => true,
   continuous = () => false,
   release = () => {},
@@ -91,6 +92,19 @@ export function controls({
     tilt = 0;
   // A lock can already exist at load, or change before pointerlockchange is delivered.
   const locked = () => document.pointerLockElement === canvas;
+  // A sandboxed frame can deny Pointer Lock. Once the player has clicked
+  // to aim, use ordinary mouse moves and turn continuously near the edges.
+  let freeLook = false;
+  const edge = new T.Vector2();
+  function clearEdge() {
+    edge.set(0, 0);
+  }
+  function edgeSpeed(position, size) {
+    if (position < 0 || position > size) return 0;
+    const band = Math.min(36, size * 0.08);
+    if (!band) return 0;
+    return Math.max(0, 1 - (size - position) / band) - Math.max(0, 1 - position / band);
+  }
   let press, trigger, cancelLock;
   const pad = canvas.closest('#game')?.querySelector('#move-pad');
   let stick = null;
@@ -371,8 +385,11 @@ export function controls({
     return true;
   }
   function halt(keepMovement = false) {
-    if (keepMovement !== true) keys.clear();
-    else for (const code of keys) if (code.startsWith('Arrow')) keys.delete(code);
+    clearEdge();
+    if (keepMovement !== true) {
+      freeLook = false;
+      keys.clear();
+    } else for (const code of keys) if (code.startsWith('Arrow')) keys.delete(code);
     cancelLock?.();
     releasePress();
     releaseStick();
@@ -441,6 +458,7 @@ export function controls({
   }
   function step(dt) {
     if (!dt || !live()) return;
+    if (freeLook && edge.lengthSq()) turn(edge.x * dt * 2.2, edge.y * dt * 1.6);
     if (
       !stick &&
       !keys.size &&
@@ -538,8 +556,7 @@ export function controls({
     }
     pose();
   }
-  // The click that captures the mouse does not swing. If the browser refuses the lock (sandboxed
-  // embed, policy, old browser), the same click is a normal hit and drag or arrow keys still look around.
+  // The click that starts mouse-look never swings in a shared room.
   function lockMouse() {
     if (cancelLock) return;
     function clear() {
@@ -552,6 +569,10 @@ export function controls({
       clear();
       // A denied lock is reported after mouse-up: a tap, never a latched tool.
       if (!locked() && live()) {
+        if (embedded) {
+          freeLook = true;
+          return;
+        }
         fire('tap');
         stop('tap');
       }
@@ -574,7 +595,7 @@ export function controls({
     if (press || (!e.isPrimary && e.pointerType !== 'touch') || e.button !== 0 || !live()) return;
     canvas.focus({ preventScroll: true });
     unlock();
-    const acquire = e.pointerType === 'mouse' && !locked();
+    const acquire = e.pointerType === 'mouse' && !locked() && !freeLook;
     const held = !acquire && continuous();
     press = { id: e.pointerId, x: e.clientX, y: e.clientY, dragged: false, acquire, held };
     if (!locked()) canvas.setPointerCapture(e.pointerId);
@@ -583,7 +604,10 @@ export function controls({
   canvas.addEventListener('pointermove', (e) => {
     if (e.pointerId === press?.id && !(e.buttons & 1)) releasePress();
     if (!live() || (e.pointerType === 'touch' ? e.pointerId !== press?.id : !e.isPrimary)) return;
-    if (locked() && e.pointerType === 'mouse') {
+    if ((locked() || freeLook) && e.pointerType === 'mouse') {
+      if (freeLook) {
+        edge.set(edgeSpeed(e.clientX, window.innerWidth), edgeSpeed(e.clientY, window.innerHeight));
+      }
       if (!mouseLook(e)) {
         const samples = e.getCoalescedEvents?.();
         if (!samples?.length) return;
@@ -604,11 +628,13 @@ export function controls({
       }
     }
   });
+  canvas.addEventListener('pointerleave', clearEdge);
+  canvas.addEventListener('pointercancel', clearEdge);
   canvas.addEventListener('pointerup', (e) => {
     if (e.pointerId !== press?.id) return;
     const { dragged, held, acquire } = press;
     releasePress();
-    if (e.button !== 0 || held || dragged || !live()) return;
+    if (e.button !== 0 || held || !live() || (dragged && !(embedded && acquire))) return;
     if (acquire) {
       if (!locked()) lockMouse();
     } else shoot(0.5, 0.5);
@@ -619,6 +645,8 @@ export function controls({
   window.addEventListener('pointerup', cancelPointer);
   window.addEventListener('pointercancel', cancelPointer);
   document.addEventListener('pointerlockchange', () => {
+    clearEdge();
+    freeLook = false;
     if (!locked()) halt();
   });
   window.addEventListener('keydown', (e) => {
