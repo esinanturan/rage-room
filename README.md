@@ -39,7 +39,7 @@ The drill and West Coast stations each play three tracks. Put the spray can away
 
 Choose a preset beside the sound button before playing, or press **Esc** and change **Graphics** during a round. Each player chooses independently. The browser remembers the selection when local storage is available.
 
-**Auto** is the default unless you saved a manual preset. It targets 60 FPS, starts at Medium and steps down after sustained frame drops. It tries a higher preset after about eight seconds of smooth active play and waits longer to retry an upgrade that caused a slowdown. Background windows, minimized Free4Talk sessions and idle frames do not drive the adjustments. A slow device or a browser frame cap may still limit the frame rate.
+**Auto** is the default unless you saved a manual preset. It targets 60 FPS, starts at Medium and steps down after sustained frame drops. During multiplayer destruction, even a visible second window can step down after half a second of repeated slow frames. Upgrades wait for about eight seconds of smooth, focused play outside a burst, with a longer delay after a failed upgrade. Hidden tabs, minimized Free4Talk sessions and idle frames do not drive adjustments. A slow device or a browser frame cap may still limit the frame rate.
 
 The FPS counter starts enabled. It shows the actual render rate and the current preset, including changes made by Auto. The **Idle** label means the room is reusing its last image and drawing the hand at about 30 FPS. Move, turn or use a tool to measure active gameplay.
 
@@ -52,6 +52,8 @@ The FPS counter starts enabled. It shows the actual render rate and the current 
 | Ultra High | 2048 × 1280 | 4096 × 2048 | Up to 4× | On |
 
 High preserves the original rendering settings. For slower devices try Medium first, then Low or XLow. XLow skips screen-space contact shading, reflections, glow and motion blur. The mirror, collision geometry, physics and multiplayer interactions stay active in every mode. The initial apartment download is the same for all presets.
+
+Rapier runs two 120 Hz steps per simulation tick on every preset. With 64 or more awake chips, continuous collision detection stops fast bodies at their first impact in each step. A rebound can continue on the next step. The usual three collision passes return as the pile settles.
 
 ## Free4Talk multiplayer
 

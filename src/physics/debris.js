@@ -6,6 +6,7 @@ import { isAcrylic, isCloth, isDown } from './joints.js';
 import { createSpill } from './contents.js';
 
 const maxBodies = 224,
+  denseBurst = 64,
   maxPoints = 2048;
 const profiles = {
   wood: [16, [0.007, 0.074, 0.005], 0xd49856, 0.34],
@@ -636,8 +637,9 @@ export async function debris(scene, box, returnWall, optics, windows = []) {
       if (o.born > frame) continue;
       const mesh = groups[o.key ?? (o.keycap ? 'keycap' : o.clear ? 'glass' : o.kind)],
         b = world.getRigidBody(o.handle);
-      dummy.position.copy(b.translation());
-      dummy.quaternion.copy(b.rotation());
+      b.translation(dummy.position);
+      b.rotation(chipRotation);
+      dummy.quaternion.copy(chipRotation);
       if (o.key) dummy.scale.setScalar(o.scale);
       else dummy.scale.copy(o.size);
       dummy.updateMatrix();
@@ -664,6 +666,16 @@ export async function debris(scene, box, returnWall, optics, windows = []) {
   }
   function snapshot() {
     return { physics: world.takeSnapshot(), bodies: bodies.slice(), frame, nextBirth };
+  }
+  // Count only live chips. A room full of sleeping splinters should get
+  // the same collision budget as a fresh room on its next strike.
+  function awake(limit = Infinity) {
+    let n = 0;
+    for (const o of bodies) {
+      if (o.born > frame || world.getRigidBody(o.handle).isSleeping()) continue;
+      if (++n >= limit) break;
+    }
+    return n;
   }
   function restore(saved) {
     world.free();
@@ -693,6 +705,10 @@ export async function debris(scene, box, returnWall, optics, windows = []) {
           else if (o.born > frame) nextBirth = Math.min(nextBirth, o.born);
         }
       }
+      // Keep both 120 Hz steps and continuous collision detection. In a
+      // dense burst, clamp fast bodies at first impact and let the next
+      // step continue their bounce instead of re-solving the whole island.
+      world.maxCcdSubsteps = bodies.length >= denseBurst && awake(denseBurst) === denseBurst ? 1 : 3;
       // A rebound can already be clear of the surface in the second half of the frame.
       for (let i = 0; i < 2; i++) {
         // World.step in Rapier 0.21 also enumerates every body and collider
@@ -728,9 +744,7 @@ export async function debris(scene, box, returnWall, optics, windows = []) {
       return groups.paper.count > 0;
     },
     get awake() {
-      let i = 0;
-      for (const o of bodies) if (!world.getRigidBody(o.handle).isSleeping()) i++;
-      return i;
+      return awake();
     },
     get lowest() {
       let m = Infinity;

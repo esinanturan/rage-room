@@ -767,7 +767,7 @@ export async function play(data, { qa, audio, pause, app }) {
     const dt = Math.min(0.1, ms * 0.001);
     // Resize before drawing, since resizing clears the drawing buffer.
     if (wheel?.open || document.hidden || app?.minimized) meter.reset();
-    else meter.tick(ms, previousDraw, document.hasFocus());
+    else meter.tick(ms, previousDraw, document.hasFocus(), crew?.size > 0 && clock - mostRecent < 3);
     previousDraw = null;
     if (wheel?.open) {
       if (dirty) {
@@ -790,6 +790,23 @@ export async function play(data, { qa, audio, pause, app }) {
     if (dirty || crewMoved || simulating || fabric || poseTime < sprayUntil) {
       const before = structure.count;
       carry += dt;
+      // A 120 Hz display often asks for the same 60 Hz physics pose twice.
+      // Preserve elapsed time and service input/networking on both callbacks.
+      if (
+        equipment &&
+        ms < 15 &&
+        carry < 1 / 60 &&
+        !dirty &&
+        !crewMoved &&
+        !can.shaking &&
+        !hadMist &&
+        poseTime >= sprayUntil &&
+        !renderer.shadowMap.needsUpdate
+      ) {
+        previousDraw = 'repeat';
+        wake();
+        return;
+      }
       // Looking around a settled apartment doesn't move thousands of fixed
       // colliders. A hit, a door, a grab or a foot nudging debris wakes it.
       const advance = !equipment || simulating || chips.awake || !lastPose;

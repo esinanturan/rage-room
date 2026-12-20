@@ -1412,6 +1412,22 @@ test('only a separated common rim sprouts fibres; its two sides follow different
   assert.deepEqual(points(), xs);
 });
 
+test('dense chip bursts retain CCD and sleeping chips restore the full rebound budget', async (t) => {
+  const { chips } = await game(t, []);
+  chips.emit({ point: new T.Vector3(0, 1, 0), kind: 'wood', scatter: 80, nx: 0, nz: 1, seed: 7 }, 0);
+  const { bodies } = chips.snapshot();
+  chips.step();
+  assert.equal(chips.world.maxCcdSubsteps, 1);
+  assert.ok(Math.abs(chips.world.timestep - 1 / 120) < 1e-8);
+  for (const { handle } of bodies) {
+    const body = chips.world.getRigidBody(handle);
+    assert.ok(body.isCcdEnabled());
+    body.sleep();
+  }
+  chips.step();
+  assert.equal(chips.world.maxCcdSubsteps, 3);
+});
+
 test('walking moves sleeping chips and panels, not a fixed neighbour or a fragment beyond the body', async (t) => {
   const panel = piece(7, 'prop', 'board', 0, 0.04, 0.053),
     fixed = piece(8, 'table', 'support', 0, 0.1, 0.3);

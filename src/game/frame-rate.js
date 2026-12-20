@@ -1,7 +1,7 @@
 import { preset, presets } from './quality.js';
 
 // Each interval belongs to the preceding frame. Count only actual draws for
-// the HUD. Only focused, active room frames inform the quality controller.
+// the HUD. Visible multiplayer observers can shed load during destruction.
 export function frameRate(mode, resize, report) {
   let current = preset(mode);
   let elapsed = 0,
@@ -37,21 +37,22 @@ export function frameRate(mode, resize, report) {
     apply(preset(label));
   }
 
-  function tune(ms) {
+  function tune(ms, rendered, focused, busy) {
     if (settle > 0) {
       settle -= ms;
       return;
     }
     time += ms;
-    frames++;
+    if (rendered) frames++;
     if (ms > 20) late++;
-    if (time < 1000) return;
     const fps = frames * 1000 / time;
     // A lone asset upload can stall an otherwise smooth second.
-    const overloaded = fps < 42 && late >= 3;
+    const burst = busy && time >= 500 && late >= 3 && fps < 56;
+    if (!burst && time < 1000) return;
+    const overloaded = burst || (fps < 42 && late >= 3);
     time = frames = late = 0;
     slow = fps < 57 ? slow + 1 : 0;
-    fast = fps >= 59 ? fast + 1 : 0;
+    fast = focused && !busy && fps >= 59 ? fast + 1 : 0;
     const level = presets.indexOf(current);
     if (level > 0 && (overloaded || slow >= 2)) {
       // Avoid repeatedly oscillating on a vsync-limited display when the
@@ -66,18 +67,18 @@ export function frameRate(mode, resize, report) {
     } else if (trial > 0) trial--;
   }
 
-  function tick(ms, draw, focused) {
+  function tick(ms, draw, focused, busy = false) {
     if (ms <= 0 || ms > 500) return reset();
     elapsed += ms;
-    if (draw) draws++;
+    if (draw && draw !== 'repeat') draws++;
     if (draw === 'room') active++;
-    if (elapsed >= 500) {
+    if (elapsed >= 500 - 1e-6) {
       report(Math.round(draws * 1000 / elapsed), active === 0);
       elapsed = draws = active = 0;
     }
     if (mode !== 'Auto') return;
-    if (!focused) time = frames = late = slow = fast = 0;
-    else if (draw === 'room') tune(ms);
+    if (!focused && (!busy || ms > 100)) time = frames = late = slow = fast = 0;
+    else if (draw === 'room' || draw === 'repeat') tune(ms, draw === 'room', focused, busy);
   }
 
   return {

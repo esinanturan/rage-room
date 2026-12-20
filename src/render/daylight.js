@@ -21,7 +21,10 @@ export function windowField([left, right, back, front, ceiling]) {
     field = new T.Data3DTexture(pixels, nz, ny, nx);
   field.minFilter = field.magFilter = T.LinearFilter;
   const solid = new Uint8Array(count),
-    previous = new Uint8Array(count);
+    previous = new Uint8Array(count),
+    fixed = new Uint8Array(count);
+  const words = new Uint32Array(solid.buffer, 0, count >>> 2),
+    oldWords = new Uint32Array(previous.buffer, 0, count >>> 2);
   const beams = bays.map(() => new Float32Array(count + plane).fill(1, 0, plane));
   const deck = nx * nz,
     sky = new Float32Array(count + deck).fill(1, 0, deck);
@@ -31,7 +34,8 @@ export function windowField([left, right, back, front, ceiling]) {
   const offset = new T.Vector3(left, 0, back),
     scale = new T.Vector3(nx * cell, ny * cell, nz * cell);
   const uniform = { dayField: { value: field }, dayOrigin: { value: offset }, daySize: { value: scale } };
-  let built = false;
+  let built = false,
+    fixedDirty = true;
   const blockers = [];
   // A shard can dirty the fine sun map without casting into a single
   // coarse cell. Cache only the inputs that affect the window field.
@@ -63,6 +67,7 @@ export function windowField([left, right, back, front, ceiling]) {
         (!moved || entry.matrix.equals(mesh.matrix))
       )
         continue;
+      if (!moved || entry.moved === false) fixedDirty = true;
       entry.box.copy(box);
       entry.opacity = opacity;
       entry.moved = moved;
@@ -70,6 +75,7 @@ export function windowField([left, right, back, front, ceiling]) {
       dirty = true;
     }
     if (n !== blockers.length) {
+      for (let i = n; i < blockers.length; i++) if (!blockers[i].moved) fixedDirty = true;
       blockers.length = n;
       dirty = true;
     }
@@ -143,8 +149,15 @@ export function windowField([left, right, back, front, ceiling]) {
   }
   function update(meshes) {
     if (!changed(meshes) && built) return;
-    solid.fill(0);
-    for (const blocker of blockers) mark(blocker);
+    // Each cell takes the maximum opacity. Reuse the fixed contribution
+    // while loose pieces tumble, including cells they uncover again.
+    if (fixedDirty) {
+      solid.fill(0);
+      for (const blocker of blockers) if (!blocker.moved) mark(blocker);
+      fixed.set(solid);
+      fixedDirty = false;
+    } else solid.set(fixed);
+    for (const blocker of blockers) if (blocker.moved) mark(blocker);
     let x0 = 0,
       x1 = nx - 1,
       y0 = 0,
@@ -156,8 +169,13 @@ export function windowField([left, right, back, front, ceiling]) {
       y0 = ny;
       z0 = nz;
       x1 = y1 = z1 = -1;
-      for (let i = 0; i < count; i++)
-        if (solid[i] !== previous[i]) {
+      // Skip four unchanged voxels at a time, retaining exact byte bounds
+      // for partial words at the edge of the room.
+      for (let base = 0; base < count; base += 4) {
+        const word = base >>> 2;
+        if (word < words.length && words[word] === oldWords[word]) continue;
+        for (let i = base; i < Math.min(base + 4, count); i++) {
+          if (solid[i] === previous[i]) continue;
           const x = Math.floor(i / plane),
             y = Math.floor(i / nz) % ny,
             z = i % nz;
@@ -168,6 +186,7 @@ export function windowField([left, right, back, front, ceiling]) {
           z0 = Math.min(z0, z);
           z1 = Math.max(z1, z);
         }
+      }
       if (x1 < 0) return;
     }
     built = true;

@@ -649,9 +649,9 @@ export function createMobility(room, chips, audio, clinks) {
     for (const g of falling) {
       const body = chips.world.getRigidBody(g.handle);
       if (body.isSleeping()) continue;
-      rot.copy(body.rotation());
+      body.rotation(rot);
       offset.copy(g.center).applyQuaternion(rot);
-      pos.copy(body.translation()).sub(offset);
+      body.translation(pos).sub(offset);
       g.pose.makeRotationFromQuaternion(rot).setPosition(pos);
       apply(g);
       changed = true;
@@ -661,10 +661,10 @@ export function createMobility(room, chips, audio, clinks) {
   function draw(shadows) {
     for (const g of falling) {
       const body = chips.world.getRigidBody(g.handle);
-      rot.copy(body.rotation());
+      body.rotation(rot);
       if (g.parts.some((p) => p.loose)) {
         for (const p of g.parts) if (!p.loose) shadows.add(p.center, rot, p.size, p.kind === 'glass');
-      } else shadows.add(pos.copy(body.translation()), rot, g.size, false);
+      } else shadows.add(body.translation(pos), rot, g.size, false);
     }
   }
   function snapshot() {

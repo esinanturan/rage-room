@@ -275,6 +275,27 @@ test('a local shadow update matches a full solve at all three windows and under 
   assert.ok(Buffer.compare(live.map.image.data, original.map.image.data) === 0);
 });
 
+test('window light removes a detached blocker from the fixed field and restores it on undo', () => {
+  const live = field(),
+    wall = panel(0.1, 1, 1, 0.5, 1, 1),
+    board = panel(0.5, 0.5, 0.03, 0, 1, 1);
+  const check = (parts) => {
+    const fresh = field();
+    fresh.update(parts);
+    live.update(parts);
+    assert.deepEqual(live.map.image.data, fresh.map.image.data);
+  };
+  check([wall, board]);
+  board.userData.part.loose = true;
+  board.matrix.makeTranslation(0.5, 0, 0);
+  check([wall, board]);
+  check([board]);
+  board.userData.part.loose = false;
+  board.matrix.identity();
+  check([wall, board]);
+  check([wall]);
+});
+
 test('a partition blocks the distant window, not the near one; glass transmits light', () => {
   const { at, update } = field(),
     wall = panel(4.4, 2.74, 0.16, 0, 1.37, 0.93);

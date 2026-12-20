@@ -714,6 +714,7 @@ export function createStructure(scene, room, chips, audio, camera) {
     if (!collider.mass()) collider.setShape(cellBox(size).shape);
     const material = p.glazing ?? p.mesh.material;
     const mesh = new T.Mesh(geometry, material.forFragment?.(size) ?? material);
+    if (p.apartment && !mesh.material.transparent) mesh.renderOrder = -1;
     mesh.matrixAutoUpdate = false;
     mesh.matrix.copy(source.matrix);
     mesh.matrixWorldNeedsUpdate = true;
@@ -1804,7 +1805,7 @@ export function createStructure(scene, room, chips, audio, camera) {
       if (p.mesh.castShadow) movingShadow = true;
       // Bounds from unseen or nested solids can overlap. Limit solver ejection without
       // changing ordinary falls, even when several shelves release into the same gap.
-      point.copy(body.linvel());
+      body.linvel(point);
       if (point.lengthSq() > 100) body.setLinvel(point.setLength(10), true);
     }
     return moving || sliding || falling || broken || movingShadow || !!door || !!shed;
@@ -1842,8 +1843,8 @@ export function createStructure(scene, room, chips, audio, camera) {
     liquids?.draw();
     for (const p of active) {
       const body = chips.world.getRigidBody(p.handle);
-      point.copy(body.translation());
-      q.copy(body.rotation());
+      body.translation(point);
+      body.rotation(q);
       matrix.makeRotationFromQuaternion(q);
       matrix.setPosition(point);
       p.mesh.matrix.multiplyMatrices(matrix, p.local);
