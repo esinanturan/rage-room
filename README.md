@@ -39,7 +39,9 @@ The drill and West Coast stations each play three tracks. Put the spray can away
 
 Choose a preset beside the sound button before playing, or press **Esc** and change **Graphics** during a round. Each player chooses independently. The browser remembers the selection when local storage is available.
 
-**Auto** is the default unless you saved a manual preset. It targets 60 FPS, starts at Medium and steps down after sustained frame drops. During multiplayer destruction, even a visible second window can step down after half a second of repeated slow frames. Upgrades wait for about eight seconds of smooth, focused play outside a burst, with a longer delay after a failed upgrade. Hidden tabs, minimized Free4Talk sessions and idle frames do not drive adjustments. A slow device or a browser frame cap may still limit the frame rate.
+**Auto** is the default unless you saved a manual preset. It targets 60 FPS, starts at Medium and steps down after sustained frame drops. During multiplayer destruction, a visible client can step down after half a second of severe slowdown. After a burst, two smooth seconds of active rendering per step can bring it back toward Medium, even in the second window. Other upgrades wait for about eight seconds of smooth, focused play, with a longer delay after a failed upgrade. Hidden tabs, minimized Free4Talk sessions and idle frames do not drive adjustments. A slow device or a browser frame cap may still limit the frame rate.
+
+During multiplayer destruction, high-refresh displays can skip duplicate room draws between 60 Hz physics steps. On Medium and below, moving sun shadows can trail debris and fabric by one rendered frame. The shadow map keeps its full resolution and explicit updates such as a broken surface take priority.
 
 The FPS counter starts enabled. It shows the actual render rate and the current preset, including changes made by Auto. The **Idle** label means the room is reusing its last image and drawing the hand at about 30 FPS. Move, turn or use a tool to measure active gameplay.
 

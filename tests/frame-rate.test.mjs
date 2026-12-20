@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { frameRate } from '../src/game/frame-rate.js';
+import { frameRate, motionShadows, poseDue, repeatPose } from '../src/game/frame-rate.js';
 import { qualityMode, presets } from '../src/game/quality.js';
 
 test('new and storage-blocked players start on Auto while saved choices survive', () => {
@@ -76,6 +76,64 @@ test('unchanged physics poses count as elapsed time but never as new frames', ()
   assert.deepEqual(changes, []);
   for (let i = 0; i < 240; i++) meter.tick(1000 / 80, i % 2 ? 'repeat' : 'room', true);
   assert.equal(changes[0], 'Low');
+});
+
+test('destruction pacing draws the 60 Hz simulation on fast and rounded displays', () => {
+  for (const hz of [60, 90, 120, 144, 165, 240]) {
+    let carry = 0, drawn = 0, previous = 0;
+    for (let i = 1; i <= hz * 3; i++) {
+      const at = Math.round(i * 10000 / hz) / 10;
+      const ms = at - previous;
+      previous = at;
+      carry += ms / 1000;
+      if (repeatPose(ms, carry)) continue;
+      while (poseDue(carry)) carry -= 1 / 60;
+      drawn++;
+    }
+    assert.ok(drawn >= 179 && drawn <= 182, `${hz} Hz drew ${drawn} frames`);
+  }
+  assert.equal(repeatPose(0, 0), false);
+});
+
+test('motion shadows always flush on the next draw and never delay explicit updates', () => {
+  const due = motionShadows();
+  assert.equal(due(true, false, false), true);
+  assert.equal(due(true, false, true), false);
+  assert.equal(due(true, false, true), true);
+  assert.equal(due(true, true, true), true);
+  assert.equal(due(true, false, true), false);
+  assert.equal(due(false, false, true), true);
+  assert.equal(due(false, false, true), false);
+});
+
+test('a transient burst recovers to Medium before idle on either visible client', () => {
+  for (const focused of [true, false]) {
+    const { meter, changes, run } = session();
+    for (let i = 0; i < 72; i++) meter.tick(1000 / 30, 'room', focused, true);
+    assert.deepEqual(changes, ['Low', 'XLow']);
+    meter.restart();
+    run(8, 30, 'idle', focused);
+    assert.equal(meter.current.label, 'XLow');
+    run(5.9, 60, 'room', focused);
+    assert.deepEqual(changes, ['Low', 'XLow', 'Low', 'Medium']);
+  }
+});
+
+test('Auto tolerates short hitches, but remembers an unsuccessful recovery probe', () => {
+  const { meter, changes, run } = session();
+  function burst(n, ms) {
+    for (let i = 0; i < n; i++) meter.tick(ms, 'room', true, true);
+  }
+  burst(28, 19);
+  run(2, 60);
+  assert.deepEqual(changes, []);
+  burst(45, 30);
+  run(3.5, 60);
+  assert.deepEqual(changes, ['Low', 'Medium']);
+  burst(45, 30);
+  meter.restart();
+  run(10, 60);
+  assert.deepEqual(changes, ['Low', 'Medium', 'Low']);
 });
 
 test('a single long frame does not lower the quality of smooth gameplay', () => {

@@ -1,5 +1,28 @@
 import { preset, presets } from './quality.js';
 
+// Draw each destruction pose once on fast displays. Never wait for another
+// physics tick on a 60 Hz display, even when the timestamp is rounded down.
+export function poseDue(carry) {
+  // Chrome rounds timestamps to tenths of a millisecond. Consume the full
+  // step from carry even when it is due a fraction early, preserving time.
+  return carry >= 1 / 60 - 0.0001;
+}
+
+export function repeatPose(ms, carry) {
+  return ms > 0 && ms < 15 && !poseDue(carry);
+}
+
+// The sun cache covers the union of the previous and current silhouettes.
+// Defer at most one moving-shadow pass, never a fracture or the final pose.
+export function motionShadows() {
+  let pending = false;
+  return (moving, immediate, busy) => {
+    const update = immediate || pending || (moving && !busy);
+    pending = moving && !update;
+    return update;
+  };
+}
+
 // Each interval belongs to the preceding frame. Count only actual draws for
 // the HUD. Visible multiplayer observers can shed load during destruction.
 export function frameRate(mode, resize, report) {
@@ -10,15 +33,19 @@ export function frameRate(mode, resize, report) {
   let time = 0,
     frames = 0,
     late = 0,
+    hadBurst = false,
     slow = 0,
     fast = 0;
   let settle = 0,
     trial = 0,
-    upgradeAfter = 8;
+    upgradeAfter = 8,
+    recovering = false;
+  const baseline = preset('Auto');
 
   function reset() {
     elapsed = draws = active = 0;
     time = frames = late = slow = fast = 0;
+    hadBurst = false;
   }
 
   function apply(next) {
@@ -32,6 +59,7 @@ export function frameRate(mode, resize, report) {
 
   function select(label) {
     mode = label;
+    recovering = false;
     trial = settle = 0;
     upgradeAfter = 8;
     apply(preset(label));
@@ -43,27 +71,36 @@ export function frameRate(mode, resize, report) {
       return;
     }
     time += ms;
+    hadBurst ||= busy;
     if (rendered) frames++;
     if (ms > 20) late++;
     const fps = frames * 1000 / time;
     // A lone asset upload can stall an otherwise smooth second.
-    const burst = busy && time >= 500 && late >= 3 && fps < 56;
+    const burst = hadBurst && time >= 500 && late >= 3 && fps < 48;
     if (!burst && time < 1000) return;
     const overloaded = burst || (fps < 42 && late >= 3);
+    const destruction = hadBurst;
+    hadBurst = false;
     time = frames = late = 0;
-    slow = fps < 57 ? slow + 1 : 0;
-    fast = focused && !busy && fps >= 59 ? fast + 1 : 0;
+    slow = (focused || destruction) && fps < 57 ? slow + 1 : 0;
+    // The apartment stops drawing full frames six seconds after a hit.
+    // Recover a burst downgrade within that window, including a visible
+    // observer. Never treat cached idle frames as evidence of headroom.
+    fast = (focused || recovering) && !destruction && fps >= 59 ? fast + 1 : 0;
     const level = presets.indexOf(current);
-    if (level > 0 && (overloaded || slow >= 2)) {
+    if ((focused || destruction) && level > 0 && (overloaded || slow >= 2)) {
       // Avoid repeatedly oscillating on a vsync-limited display when the
       // higher preset immediately misses its frame budget.
-      upgradeAfter = trial > 0 ? 30 : 8;
+      recovering = destruction && trial === 0 && current.width <= baseline.width;
+      upgradeAfter = trial > 0 ? 30 : recovering ? 2 : 8;
       trial = 0;
       apply(presets[level - 1]);
     } else if (level < presets.length - 1 && fast >= upgradeAfter) {
+      const next = presets[level + 1];
+      recovering = recovering && next.width < baseline.width;
       trial = 5;
-      upgradeAfter = 8;
-      apply(presets[level + 1]);
+      upgradeAfter = recovering ? 2 : 8;
+      apply(next);
     } else if (trial > 0) trial--;
   }
 
@@ -77,8 +114,10 @@ export function frameRate(mode, resize, report) {
       elapsed = draws = active = 0;
     }
     if (mode !== 'Auto') return;
-    if (!focused && (!busy || ms > 100)) time = frames = late = slow = fast = 0;
-    else if (draw === 'room' || draw === 'repeat') tune(ms, draw === 'room', focused, busy);
+    if (!focused && ((!busy && !recovering) || ms > 100)) {
+      time = frames = late = slow = fast = 0;
+      hadBurst = false;
+    } else if (draw === 'room' || draw === 'repeat') tune(ms, draw === 'room', focused, busy);
   }
 
   return {
@@ -88,6 +127,10 @@ export function frameRate(mode, resize, report) {
     select,
     tick,
     reset,
+    restart() {
+      reset();
+      settle = 500;
+    },
   };
 }
 

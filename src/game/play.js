@@ -22,7 +22,7 @@ import { advanceContact } from '../physics/tool-contact.js';
 import { buildRoom } from './room.js';
 import { contactLighting } from '../render/contact.js';
 import { preset } from './quality.js';
-import { setupFrameRate } from './frame-rate.js';
+import { motionShadows, poseDue, repeatPose, setupFrameRate } from './frame-rate.js';
 import { apartmentSight } from '../render/sight.js';
 import { wetFilm } from '../materials/wet.js';
 import { crackMaterial } from '../physics/panes.js';
@@ -284,6 +284,7 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
     hits.length = pushes = 0;
     contact.releaseBurst();
     restore(empty);
+    meter.restart();
     input.reset();
     swing.reset();
   }
@@ -739,12 +740,27 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
   );
   let previousDraw = null;
   let hadMist = false;
+  let movingShadow = false;
+  const shadowDue = motionShadows();
+  const destroying = () => crew?.size > 0 && hits.length > 0 && clock - mostRecent < 1.5;
+  function sendPose(at) {
+    shared?.step(at, readPose, tool, !!(current || held), tool === 'spray' ? can.selected.color : undefined,
+      drapes?.held ? undefined : aimPoint);
+  }
   function renderRoom(mist, crewOnly = false) {
     const lit = room.shell.visible;
     // A restored rug has new geometry. Resolve its bounds before lighting,
     // without rebuilding the coarse light field for every moving thread.
-    const relight = renderer.shadowMap.needsUpdate;
-    if (lit && room.textiles?.tick(clock)) renderer.shadowMap.needsUpdate = true;
+    const clothMoved = lit && room.textiles?.tick(clock);
+    const relight = renderer.shadowMap.needsUpdate || movingShadow;
+    renderer.shadowMap.needsUpdate = shadowDue(
+      !!clothMoved || movingShadow,
+      renderer.shadowMap.needsUpdate,
+      equipment && meter.current.width <= 1280 && destroying(),
+    );
+    // A deferred rigid-body change still needs its window field refreshed
+    // on the next draw, even if the last body has just fallen asleep.
+    if (renderer.shadowMap.needsUpdate) movingShadow = false;
     // A different target has no valid pixels outside the avatar scissor.
     const switched = contact.selectFrame(
       lit && (chips.size > 0 || structure.count > 0) && (clock - mostRecent < 5.9 || structure.awake),
@@ -753,7 +769,7 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
     const partial = crew?.prepare(reuse ? contact.frame : null);
     hadMist = !!mist;
     if (lit) {
-      if (relight) data.room.studio?.updateLight?.(room.selected);
+      if (relight && renderer.shadowMap.needsUpdate) data.room.studio?.updateLight?.(room.selected);
       sight?.prepare(camera, partial && contact.frame);
       if (!partial) {
         const mirror = data.room.studio?.reflect?.(renderer, scene, camera, room.parts, sight);
@@ -793,7 +809,7 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
     const dt = Math.min(0.1, ms * 0.001);
     // Resize before drawing, since resizing clears the drawing buffer.
     if (wheel?.open || document.hidden || app?.minimized) meter.reset();
-    else meter.tick(ms, previousDraw, document.hasFocus(), crew?.size > 0 && clock - mostRecent < 3);
+    else meter.tick(ms, previousDraw, document.hasFocus(), destroying());
     previousDraw = null;
     if (wheel?.open) {
       if (dirty) {
@@ -819,15 +835,15 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
       // Preserve elapsed time and service input/networking on both callbacks.
       if (
         equipment &&
-        ms < 15 &&
-        carry < 1 / 60 &&
-        !dirty &&
-        !crewMoved &&
+        repeatPose(ms, carry) &&
+        ((!dirty && !crewMoved) || destroying()) &&
         !can.shaking &&
         !hadMist &&
         poseTime >= sprayUntil &&
         !renderer.shadowMap.needsUpdate
       ) {
+        if (held) sustain(dt);
+        sendPose(at);
         previousDraw = 'repeat';
         wake();
         return;
@@ -836,16 +852,18 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
       // colliders. A hit, a door, a grab or a foot nudging debris wakes it.
       const advance = !equipment || simulating || chips.awake || !lastPose;
       if (drapes?.held) camera.getWorldDirection(hand).multiplyScalar(0.91).add(camera.position);
-      while (carry >= 1 / 60) {
-        if (advance && structure.step(mode === 'walk' ? input : null, clock))
-          renderer.shadowMap.needsUpdate = true;
+      while (poseDue(carry)) {
+        if (advance && structure.step(mode === 'walk' ? input : null, clock)) movingShadow = true;
         // Pulling a sheet wakes its fabric, not the entire rigid-body world.
         // Still visit supports on every rigid step (doors, drawers, chairs).
         if (advance || fabric) drapes?.step(hand);
         carry -= 1 / 60;
         clock += 1 / 60;
       }
-      if (before !== structure.count) update();
+      if (before !== structure.count) {
+        renderer.shadowMap.needsUpdate = true;
+        update();
+      }
       // The elapsed interval ends at this frame's contact. Advance the
       // old world first: a new shard must not fall during the backswing.
       if (held) sustain(dt);
@@ -906,8 +924,7 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
       if (target?.piece != null) data.room.studio?.warmCuts?.(target.piece);
       stage.classList.toggle('aiming', !!target?.id);
     }
-    shared?.step(at, readPose, tool, !!(current || held), tool === 'spray' ? can.selected.color : undefined,
-      drapes?.held ? undefined : aimPoint);
+    sendPose(at);
     wake();
   }
   // Paused means no frame at all: no physics step, swing, debris or footstep. On resume, the swing in
