@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { frameRate, motionShadows, poseBudget, poseDue, repeatPose } from '../src/game/frame-rate.js';
+import { frameRate, motionShadows, poseBudget, poseDue, repeatPose, sawCadence } from '../src/game/frame-rate.js';
 import { qualityMode, presets } from '../src/game/quality.js';
 
 test('new and storage-blocked players start on Auto while saved choices survive', () => {
@@ -108,6 +108,18 @@ test('a missed fast refresh can show both physics poses without losing simulatio
   assert.equal(poseBudget(2 / 60, 25, false), 2);
   assert.equal(poseBudget(2 / 60, 50, true), 2);
   assert.equal(poseBudget(3 / 60, 33, true), 3);
+});
+
+test('a running saw can use a spare callback after a missed draw, without advancing physics', () => {
+  const due = sawCadence();
+  assert.equal(due(0, true, false), false);
+  assert.equal(due(33.3, true, false), false);
+  assert.equal(due(8.4, true, true), true);
+  assert.equal(due(8.3, true, false), false);
+  assert.equal(due(8.3, true, true), false);
+  assert.equal(due(33.3, true, false), false);
+  assert.equal(due(8.3, false, true), false);
+  for (let i = 0; i < 120; i++) assert.equal(due(1000 / 120, true, i % 2 === 0), false);
 });
 
 test('motion shadows always flush on the next draw and never delay explicit updates', () => {

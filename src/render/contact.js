@@ -6,9 +6,16 @@ const depth = `
   uniform sampler2D zBuffer;
   uniform vec2 clipRange, resolution;
   uniform float focal;
-  float distanceAt(vec2 pixel){
-    float z=texture2D(zBuffer,pixel/resolution).x;
+  float linearDepth(float z){
     return clipRange.x*clipRange.y/mix(clipRange.y,clipRange.x,z);
+  }
+  float distanceAt(vec2 pixel){
+    return linearDepth(texture2D(zBuffer,pixel/resolution).x);
+  }
+  // Integer reads for exact texel centres. Reflections and motion still
+  // sample the continuous path through the original normalised sampler.
+  float depthTexel(ivec2 p){
+    return linearDepth(texelFetch(zBuffer,p,0).x);
   }
 `;
 const horizon = `
@@ -111,7 +118,7 @@ const horizon = `
         float run=j==0?2.:j==taps-1?radius*.82:j==1&&taps==4?max(3.,radius*.086):max(4.,radius*.28);
         vec2 q=pixel+round(dir*run);
         if(any(lessThan(q,vec2(.5)))||any(greaterThanEqual(q,resolution)))continue;
-        vec3 delta=pointAt(q)-p;
+        vec3 delta=vec3((q-.5*resolution)/focal,-1.)*depthTexel(ivec2(q))-p;
         float r2=dot(delta,delta);
         float h=max(0.,dot(n,delta)*inversesqrt(r2+.000003)-.072);
         float horizon=h*max(0.,1.-r2/falloff);
@@ -192,8 +199,11 @@ const composite = `
       vec2 cell=floor(grid);
       for(int y=0;y<2;y++)for(int x=0;x<2;x++){
         vec2 q=cell+vec2(float(x),float(y));
-        vec4 sampleData=texture2D(contacts,(q*2.+1.)/resolution);
-        float neighbour=distanceAt(q*2.+.5);
+        // The last row/column repeats the mask edge, while depth clamps
+        // to the last full-size pixel. Clamp the two grids independently.
+        ivec2 at=ivec2(q), size=ivec2(resolution);
+        vec4 sampleData=texelFetch(contacts,min(at,size/2-1),0);
+        float neighbour=depthTexel(min(at*2,size-1));
         vec2 kernel=1.-.82*abs(q-grid);
         float spatial=kernel.x*kernel.y;
     #else

@@ -189,6 +189,70 @@ static inline Vec affine(const double *m,Vec p){
                    m[1]*p.x+m[5]*p.y+m[9]*p.z+m[13],
                    m[2]*p.x+m[6]*p.y+m[10]*p.z+m[14]},w);
 }
+// Mechanical contacts use the previous rail frame as well as the current
+// one. Match cloth-bearing.js in double precision and constraint order.
+typedef struct { Rail rail; double prior[16],moving,seat; } Support;
+typedef struct { int a,b; } Seam;
+_Static_assert(sizeof(Support)==62*8,"moving chair buffer layout");
+static inline Vec direction(const double *m,Vec p){
+  return (Vec){m[0]*p.x+m[4]*p.y+m[8]*p.z,
+               m[1]*p.x+m[5]*p.y+m[9]*p.z,
+               m[2]*p.x+m[6]*p.y+m[10]*p.z};
+}
+static inline double dot(Vec a,Vec b){return a.x*b.x+a.y*b.y+a.z*b.z;}
+static inline void foldEdge(Knot *a,Knot *b,const Support *support){
+  const Rail *r=&support->rail;
+  if(!inside(a->p,&r->reach)&&!inside(b->p,&r->reach))return;
+  const double margin=.0048;
+  Vec u=affine(r->inverse,a->p),v=affine(r->inverse,b->p);
+  double from[3]={u.x,u.y,u.z},to[3]={v.x,v.y,v.z},start=0,end=1;
+  for(int i=0;i<3;i++){
+    double x=from[i],y=to[i],lo=r->box.lo[i]-margin,hi=r->box.hi[i]+margin;
+    if((x<=lo&&y<=lo)||(x>=hi&&y>=hi))return;
+    if(x<lo||x>hi)start=max(start,((x<lo?lo:hi)-x)/(y-x));
+    if(y<lo||y>hi)end=min(end,((y<lo?lo:hi)-x)/(y-x));
+    if(start>=end)return;
+  }
+  double t=.5*(start+end),s=1-t;
+  Vec prior=affine(support->prior,mix(a->old,b->old,t)),p=mix(u,v,t),before=p;
+  if(!block(&p,prior,&r->box,margin,0))return;
+  Vec fix=mul(direction(r->to,sub(p,before)),1/(s*s+t*t));
+  add(&a->p,fix,s);add(&b->p,fix,t);
+}
+EXPORT(fold)(Knot *nodes,const Seam *edges,int count,const Support *supports,int n){
+  for(int j=0;j<n;j++)for(int i=0;i<count;i++)
+    foldEdge(nodes+edges[i].a,nodes+edges[i].b,supports+j);
+}
+EXPORT(chair)(Knot *nodes,int count,const Support *supports,int n,int final){
+  for(int i=0;i<count;i++){
+    Knot *k=nodes+i;
+    if(!k->free)continue;
+    for(int j=0;j<n;j++){
+      const Support *support=supports+j;
+      const Rail *r=&support->rail;
+      if(!support->moving&&!inside(k->p,&r->reach)&&!inside(k->old,&r->reach))continue;
+      Vec p=affine(r->inverse,k->p),prior=affine(support->prior,k->old),before=p;
+      if(!block(&p,prior,&r->box,k->radius,0))continue;
+      if(final){
+        Vec fix=sub(p,before);
+        double depth=__builtin_sqrt(length2(fix));
+        int seat=support->seat&&fix.y>0;
+        if(depth>0){
+          fix=mul(fix,1/depth);
+          Vec delta=sub(p,prior);
+          add(&delta,fix,-dot(delta,fix));
+          p=sub(p,limit(delta,depth*(seat?.94:.18)));
+          Vec carry=sub(p,prior);
+          delta=mul(fix,dot(carry,fix));
+          add(&delta,sub(carry,delta),seat?.37:.04);
+          add(&k->old,direction(r->to,delta),1);
+        }
+      }
+      k->p=affine(r->to,p);
+    }
+  }
+}
+
 // Match bearing.fit, including the rounded transition around a chair edge.
 static inline Vec fitRail(Vec p,Vec anchor,const Rail *r){
   if(!inside(p,&r->reach)&&!inside(anchor,&r->reach))return p;

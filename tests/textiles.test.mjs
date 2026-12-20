@@ -8,6 +8,7 @@ import { createJoints, stageKey } from '../src/physics/joints.js';
 import { createPicker } from '../src/game/picking.js';
 import { chairBearing } from '../src/textiles/cloth-bearing.js';
 import { article } from '../src/textiles/cloth-net.js';
+import { clothSolver } from '../src/textiles/cloth.js';
 
 function panel(profile, role, id, y = 1) {
   const g = new T.PlaneGeometry(1.4, 1.4, 70, 70).rotateX(-Math.PI / 2).translate(0, y, 0);
@@ -725,6 +726,44 @@ test('successive saw cuts follow the same shirt pattern after restart', () => {
   cloth.clear();
   assert.deepEqual(cut(1), first);
   assert.deepEqual(cut(2), widened);
+});
+
+test('batched chair folds and friction match the scalar solver through motion and release', () => {
+  const seat = {
+    role: 'seat', kind: 'wood', fit: new T.Matrix4(),
+    box: new T.Box3(new T.Vector3(-0.11, 0.42, -0.1), new T.Vector3(0.11, 0.5, 0.1)),
+  };
+  const bearing = chairBearing([seat]);
+  function simulation(support) {
+    const sheet = article(articlePanel('shirt', 'garment', 1, 0.506));
+    Object.assign(sheet, { bearing: support, awake: 1, range: 0.005, drag: 0.985 });
+    for (const n of sheet.nodes) {
+      n.free = true;
+      n.old.y += 0.012;
+    }
+    const solver = clothSolver([sheet], 0);
+    return () => {
+      const bounds = new T.Box3();
+      solver.predict(bounds, 9.81 / 14400);
+      solver.constrain(bounds, [], null, null, null);
+      return sheet.nodes.flatMap(n => [...n.p, ...n.old]);
+    };
+  }
+  const fast = simulation({ ...bearing, fold: assert.fail, collide: assert.fail });
+  const reference = simulation({ fold: bearing.fold, collide: bearing.collide });
+  function compare() {
+    assert.deepEqual(fast(), reference());
+  }
+  compare();
+  seat.fit.makeRotationZ(0.02).setPosition(0.005, 0.004, 0.002);
+  bearing.update();
+  bearing.advance(true);
+  compare();
+  bearing.advance(false);
+  compare();
+  seat.loose = true;
+  bearing.update();
+  compare();
 });
 
 test('tailored skin and bounds match the scalar fit through motion, fracture and release', () => {

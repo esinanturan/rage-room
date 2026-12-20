@@ -240,6 +240,9 @@ function bearing(q, basis, base) {
     reach,
     inverse,
     to,
+    get previousInverse() {
+      return moved ? last : inverse;
+    },
     pose,
     update,
     advance,

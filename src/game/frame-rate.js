@@ -12,6 +12,24 @@ export function repeatPose(ms, carry) {
   return ms > 0 && ms < 15 && !poseDue(carry);
 }
 
+// The saw and its camera roll use real time. After a missed refresh they
+// can animate on a short callback even if both physics ticks were already
+// consumed. Retain at most one missed draw and never bank time at idle.
+export function sawCadence() {
+  const period = 1000 / 60;
+  let elapsed = 0;
+  return (ms, active, repeat) => {
+    if (!active || ms <= 0 || ms > 100) {
+      elapsed = 0;
+      return false;
+    }
+    elapsed = Math.min(period * 2, elapsed + ms);
+    if (repeat && elapsed < period - 0.1) return false;
+    elapsed = Math.max(-period, elapsed - period);
+    return repeat;
+  };
+}
+
 // An 8 ms callback followed by a missed refresh can leave two ticks due
 // together. Give the next fast callback one of them instead of drawing
 // only the second pose and then skipping that callback. Keep all elapsed

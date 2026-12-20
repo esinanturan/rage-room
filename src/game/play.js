@@ -22,7 +22,7 @@ import { advanceContact } from '../physics/tool-contact.js';
 import { buildRoom } from './room.js';
 import { contactLighting } from '../render/contact.js';
 import { preset } from './quality.js';
-import { motionShadows, poseBudget, repeatPose, setupFrameRate } from './frame-rate.js';
+import { motionShadows, poseBudget, repeatPose, sawCadence, setupFrameRate } from './frame-rate.js';
 import { apartmentSight } from '../render/sight.js';
 import { wetFilm } from '../materials/wet.js';
 import { crackMaterial } from '../physics/panes.js';
@@ -743,16 +743,18 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
   let hadMist = false;
   let movingShadow = false;
   const shadowDue = motionShadows();
+  const sawDue = sawCadence();
+  let drawnHits = -1;
   const destroying = () => crew?.size > 0 && hits.length > 0 && clock - mostRecent < 1.5;
   function sendPose(at) {
     shared?.step(at, readPose, tool, !!(current || held), tool === 'spray' ? can.selected.color : undefined,
       drapes?.held ? undefined : aimPoint);
   }
-  function renderRoom(mist, crewOnly = false) {
+  function renderRoom(mist, crewOnly = false, samePose = false) {
     const lit = room.shell.visible;
     // A restored rug has new geometry. Resolve its bounds before lighting,
     // without rebuilding the coarse light field for every moving thread.
-    const clothMoved = lit && room.textiles?.tick(clock);
+    const clothMoved = lit && !samePose && room.textiles?.tick(clock);
     const relight = renderer.shadowMap.needsUpdate || movingShadow;
     renderer.shadowMap.needsUpdate = shadowDue(
       !!clothMoved || movingShadow,
@@ -791,11 +793,15 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
       contact.finish(input.gait.travel);
     }
   }
-  function render(age, crewOnly) {
+  function renderSawPose() {
+    renderRoom(undefined, false, true);
+  }
+  function render(age, crewOnly, samePose = false) {
     if (room.windows.length) audio.courtyard(room.windows, camera.position);
     const arm = showArm(),
       mist = arm && poseArm(age);
-    if (arm && held && tool === 'saw') swing.withVibration(camera, renderRoom);
+    if (arm && held && tool === 'saw')
+      swing.withVibration(camera, samePose ? renderSawPose : renderRoom);
     else renderRoom(mist, crewOnly);
     if (arm) swing.draw(renderer);
   }
@@ -836,15 +842,16 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
       carry += dt;
       // A 120 Hz display often asks for the same 60 Hz physics pose twice.
       // Preserve elapsed time and service input/networking on both callbacks.
-      if (
+      const repeat =
         equipment &&
         repeatPose(ms, carry) &&
         ((!dirty && !crewMoved) || destroying()) &&
         !can.shaking &&
         !hadMist &&
         poseTime >= sprayUntil &&
-        !renderer.shadowMap.needsUpdate
-      ) {
+        !renderer.shadowMap.needsUpdate;
+      const extra = sawDue(ms, !!held && tool === 'saw' && destroying() && showArm(), repeat);
+      if (repeat && !extra) {
         if (held) sustain(dt);
         sendPose(at);
         previousDraw = 'repeat';
@@ -898,9 +905,13 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
         room.setLight(structure.lightLevel + flicker * lostLight);
         if (lapse > 0.24) powerCut = -1;
       }
-      if (advance || contactNow || held) structure.draw(clock);
+      // Only reuse the physical buffers for an intervening saw animation.
+      // A local tooth or a remote impact can still change the same tick.
+      const samePose = extra && !steps && hits.length === drawnHits && !renderer.shadowMap.needsUpdate;
+      if (!samePose && (advance || contactNow || held)) structure.draw(clock);
       room.tick(clock);
-      render(age, crewMoved && !dirty && !advance && !fabric && poseTime >= sprayUntil);
+      render(age, crewMoved && !dirty && !advance && !fabric && poseTime >= sprayUntil, samePose);
+      drawnHits = hits.length;
       previousDraw = 'room';
       lastPose = at;
       if (dirty || structure.awake) reticlePending = true;

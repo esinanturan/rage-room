@@ -26,16 +26,25 @@ function storeBox(data, i, box) {
   box.max.toArray(data, 6 * i + 3);
 }
 
+const maxRails = 32, railStride = 44, movingStride = railStride + 18;
+function storeRail(data, at, { reach, box, inverse, to }) {
+  reach.min.toArray(data, at);
+  reach.max.toArray(data, at + 3);
+  box.min.toArray(data, at + 6);
+  box.max.toArray(data, at + 9);
+  inverse.toArray(data, at + 12);
+  to.toArray(data, at + 28);
+}
+
 // The GPU and the picker read directly from the fitted garment. Reserve
 // space for broken supports without growing memory under a live attribute.
 export function garment(count, capacity) {
-  const maxRails = 32, stride = 44;
   const [api, xyz, ids, weights, points, supports, bounds] = allocate(
     [Float32Array, 3 * count],
     [Uint16Array, 4 * count],
     [Float32Array, 4 * count],
     [Float64Array, 6 * capacity],
-    [Float64Array, stride * maxRails],
+    [Float64Array, railStride * maxRails],
     [Float64Array, 6],
   );
   function fit(nodes, rails, box) {
@@ -45,15 +54,7 @@ export function garment(count, capacity) {
       p.toArray(points, 6 * i);
       motion.toArray(points, 6 * i + 3);
     }
-    for (let i = 0; i < rails.length; i++) {
-      const { reach, box, inverse, to } = rails[i], at = i * stride;
-      reach.min.toArray(supports, at);
-      reach.max.toArray(supports, at + 3);
-      box.min.toArray(supports, at + 6);
-      box.max.toArray(supports, at + 9);
-      inverse.toArray(supports, at + 12);
-      to.toArray(supports, at + 28);
-    }
+    for (let i = 0; i < rails.length; i++) storeRail(supports, i * railStride, rails[i]);
     api.garment(xyz.byteOffset, count, ids.byteOffset, weights.byteOffset,
       points.byteOffset, supports.byteOffset, rails.length, bounds.byteOffset);
     box.min.fromArray(bounds);
@@ -147,21 +148,24 @@ export function quilt(nodes, cols, rows, w, rest, uv) {
 
 // One contiguous knot array per room. Only awake or neighbouring sheets
 // enter a substep. Keep the intermediate states in this array for all four
-// passes, except when a moving chair or towel bar supplies a local constraint.
+// passes, except for towel wraps and oversized or custom supports.
 export function clothSolver(sheets, obstacleCount, updateDeck) {
   const stride = 23,
     total = sheets.reduce((n, s) => n + s.nodes.length, 0),
-    links = sheets.reduce((n, s) => n + s.links.length, 0);
-  const [api, points, meta, yarns, bins, boxes] = allocate(
+    links = sheets.reduce((n, s) => n + s.links.length, 0),
+    tailored = sheets.reduce((n, s) => n + (s.tailored ? s.nodes.length : 0), 0);
+  const [api, points, meta, yarns, bins, boxes, seams, supports] = allocate(
     [Float64Array, stride * total],
     [Int32Array, 4 * sheets.length],
     [Float64Array, 3 * links],
     [Int32Array, 16384],
     [Float64Array, 6 * (obstacleCount + sheets.length)],
+    [Int32Array, 4 * tailored],
+    [Float64Array, tailored ? movingStride * maxRails : 0],
   );
   const ints = new Int32Array(points.buffer, points.byteOffset, 2 * points.length);
   const ids = new Int32Array(yarns.buffer, yarns.byteOffset, 2 * yarns.length);
-  let cursor = 0,
+  let cursor = 0, seam = 0,
     link = 0;
   for (let i = 0; i < sheets.length; i++) {
     const s = sheets[i];
@@ -184,6 +188,18 @@ export function clothSolver(sheets, obstacleCount, updateDeck) {
       ints[2 * at + 40] = i;
       ints[2 * at + 41] = n.x;
       ints[2 * at + 42] = n.y;
+    }
+    // Preserve node order and weft-before-warp, since each edge projects
+    // its endpoints in place. The topology is fixed even after a cut.
+    if (s.tailored) {
+      s.seamAddress = seams.byteOffset + 4 * seam;
+      const first = seam;
+      for (const n of s.nodes)
+        for (const m of [n.weft, n.warp]) if (m) {
+          seams[seam++] = n.at / stride;
+          seams[seam++] = m.at / stride;
+        }
+      s.seamCount = (seam - first) / 2;
     }
     meta[4 * i + 1] = cursor;
     s.flags =
@@ -250,7 +266,18 @@ export function clothSolver(sheets, obstacleCount, updateDeck) {
             pack(s);
           }
           if (!(pass & 1)) continue;
-          if (s.bearing) {
+          const rails = s.tailored && s.bearing?.rails;
+          const batched = rails && rails.length <= maxRails;
+          if (batched) {
+            for (let i = 0; i < rails.length; i++) {
+              const rail = rails[i], at = i * movingStride;
+              storeRail(supports, at, rail);
+              rail.previousInverse.toArray(supports, at + railStride);
+              supports[at + 60] = +(rail.previousInverse !== rail.inverse);
+              supports[at + 61] = +(rail.part.role === 'seat');
+            }
+            api.fold(points.byteOffset, s.seamAddress, s.seamCount, supports.byteOffset, rails.length);
+          } else if (s.bearing) {
             unpack(s);
             s.bearing.fold(s.nodes);
             pack(s);
@@ -260,7 +287,9 @@ export function clothSolver(sheets, obstacleCount, updateDeck) {
             for (let i = 0; i < s.under.length; i++) storeBox(boxes, near.length + i, s.under[i]);
             api.collide(s.address, s.nodes.length, boxes.byteOffset + 48 * near.length, s.under.length);
           }
-          if (s.bearing) {
+          if (batched) {
+            api.chair(s.address, s.nodes.length, supports.byteOffset, rails.length, pass === 3);
+          } else if (s.bearing) {
             unpack(s);
             for (const n of s.nodes) if (n.free) s.bearing.collide(n, true, pass === 3);
             pack(s);
