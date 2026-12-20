@@ -2,6 +2,7 @@ import { isCloth } from '../physics/joints.js';
 import { RESONANCE_RATE, resonanceFrames, resonate } from '../physics/instruments.js';
 import { decodeRecording } from './recordings.js';
 import { createRadio } from './radio.js';
+import { connectVolume } from './volume.js';
 import wearAndTear from '../../content/foyer/wear-and-tear.mp3?url&no-inline';
 import studFinder from '../../content/foyer/stud-finder.mp3?url&no-inline';
 import deadbolt from '../../content/foyer/deadbolt.mp3?url&no-inline';
@@ -187,7 +188,7 @@ function slivers(context, buffer, buffers) {
   }
 }
 
-function makeOutput(context) {
+function makeOutput(context, volume) {
   const dry = context.createDynamicsCompressor();
   dry.threshold.value = -13;
   dry.knee.value = 10;
@@ -196,12 +197,12 @@ function makeOutput(context) {
   dry.release.value = 0.12;
   const master = context.createGain();
   master.gain.value = MASTER_GAIN;
-  dry.connect(master).connect(context.destination);
+  master.connect(context.destination);
 
   // The radio bypasses both the Foley compressor and the room.
   const music = context.createGain();
   music.gain.value = MUSIC_GAIN;
-  music.connect(master);
+  const effects = connectVolume(context, master, music, dry, volume);
 
   // Short, asymmetric wall returns, no feedback or artificial sustain. Dry location stays intelligible.
   const room = context.createBiquadFilter();
@@ -219,7 +220,7 @@ function makeOutput(context) {
     gain.gain.value = level;
     room.connect(delay).connect(pan).connect(gain).connect(wet);
   }
-  return { dry, room, wet, music, master };
+  return { dry, room, wet, music, effects, master };
 }
 
 function connectVoice(context, output, source, rate, cutoff, level, position) {
@@ -255,7 +256,7 @@ function connectCourtyard(context, destination, buffer, opening) {
   };
 }
 
-export function createAudio(button, { range = false } = {}) {
+export function createAudio(button, { range = false, volume }) {
   const buffers = new Map();
   const voices = new Set();
   let enabled = button.getAttribute('aria-pressed') !== 'false';
@@ -326,7 +327,7 @@ export function createAudio(button, { range = false } = {}) {
       decode(courtyardUrl)
         .then((buffer) => {
           outside.buffer = buffer;
-          outside.change = connectCourtyard(context, output.master, buffer, outside.opening);
+          outside.change = connectCourtyard(context, output.effects, buffer, outside.opening);
         })
         .catch((error) => {
           failedFiles++;
@@ -438,7 +439,7 @@ export function createAudio(button, { range = false } = {}) {
         console.warn('AudioContext', error);
         return;
       }
-      output = makeOutput(context);
+      output = makeOutput(context, volume);
       if (stream) context.createMediaElementSource(stream).connect(output.music);
       contextFailed = false;
       showState();
@@ -538,7 +539,7 @@ export function createAudio(button, { range = false } = {}) {
       }
       source.start(time, voice.offset, duration);
     } else source.start(time);
-    if (priority >= BREAK) duck(context.currentTime, sound === 'glass-shatter');
+    if (priority >= BREAK && volume.levels.effects > 0) duck(context.currentTime, sound === 'glass-shatter');
     return voice;
   }
 

@@ -7,6 +7,7 @@ import { loadingStep, readyWithin } from './game/apartment-load.js';
 import { createPause, lockPointer } from './game/pause.js';
 import { choice } from './game/choice.js';
 import { setupQuality } from './game/quality.js';
+import { createVolume, setupVolumeControls } from './game/volume.js';
 
 const lobby = document.querySelector('#lobby');
 const game = document.querySelector('#game');
@@ -38,6 +39,8 @@ help.addEventListener('click', (event) => {
 });
 
 const app = connectFree4Talk(window);
+const volume = createVolume(!!app);
+setupVolumeControls(volume);
 const start = document.querySelector('#quick-play');
 const compatible = new URLSearchParams(location.search).get('compat') === '1';
 if (compatible) start.querySelector('span').textContent = 'Play (compat)';
@@ -52,7 +55,7 @@ function prepare() {
 }
 function openLobby() {
   if (foyer || lobby.inert) return;
-  foyer = createFoyer(lobby, app);
+  foyer = createFoyer(lobby, app, volume);
   start.disabled = false;
   cache.then((saved) => {
     if (scene.value === 'range' || !saved?.has(layout) || document.hidden || lobby.inert || navigator.connection?.saveData) return;
@@ -108,19 +111,20 @@ if (app) {
 } else openLobby();
 start.onclick = async (event) => {
   if (lobby.inert) return;
+  document.querySelector('#volume-panel').hidePopover?.();
   startingRange = scene.value === 'range';
   announceScene();
   const started = performance.now();
   // Browser permissions are tied to this click. Ask before the first await.
-  const audio = createAudio(sound, { range: startingRange });
+  const audio = createAudio(sound, { range: startingRange, volume });
   app?.watch(() => audio.setMinimized(app.minimized));
   audio.unlock();
   game.hidden = false;
   document.body.classList.replace('in-lobby', 'in-game');
   document.querySelector('#world-name').textContent = document.title;
   const enabled = sound.getAttribute('aria-pressed') === 'true';
-  history.replaceState({ sound: enabled }, '', location.href);
-  if (!app) history.pushState({ playing: true, sound: enabled }, '', location.href);
+  history.replaceState({ sound: enabled, ...volume.historyState() }, '', location.href);
+  if (!app) history.pushState({ playing: true, sound: enabled, ...volume.historyState() }, '', location.href);
   window.scrollTo(0, 0);
 
   const pause = createPause(game, { pauseOnBlur: !app });
@@ -132,7 +136,7 @@ start.onclick = async (event) => {
     audio.setPaused(true);
     const url = new URL(location.href);
     if (compatible) url.searchParams.delete('compat');
-    history.replaceState({ sound: sound.getAttribute('aria-pressed') === 'true' }, '', url);
+    history.replaceState({ sound: sound.getAttribute('aria-pressed') === 'true', ...volume.historyState() }, '', url);
     location.reload();
   }
   document.querySelector('#menu').onclick = backToMenu;

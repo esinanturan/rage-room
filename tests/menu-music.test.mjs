@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate as flush } from 'node:timers/promises';
 import { createMenuMusic } from '../src/game/menu-music.js';
+import { createVolume } from '../src/game/volume.js';
 
-function menu(t, { app, enabled = true, policy = 'allow', render = async () => ({}) } = {}) {
+function menu(t, { app, volume, enabled = true, policy = 'allow', render = async () => ({}) } = {}) {
   const events = new AbortController();
   const closed = Promise.withResolvers();
   const playback = { policy, attempts: 0, starts: 0, closed: closed.promise };
@@ -46,7 +47,7 @@ function menu(t, { app, enabled = true, policy = 'allow', render = async () => (
     delete globalThis.document;
     delete globalThis.history;
   });
-  createMenuMusic(button, game, render, events.signal, app);
+  createMenuMusic(button, game, render, events.signal, app, volume);
   return { button, game, playback, play };
 }
 
@@ -54,6 +55,27 @@ function visibility(hidden) {
   document.hidden = hidden;
   document.dispatchEvent(new Event('visibilitychange'));
 }
+
+test('lobby follows music only and restores the selected level after muting or hiding', async t => {
+  const volume = createVolume(true);
+  const { button, playback } = menu(t, { volume });
+  await flush();
+  assert.equal(playback.gain.value, 0.2);
+  volume.set('effects', 0);
+  assert.equal(playback.gain.value, 0.2);
+  volume.set('music', 0);
+  assert.equal(playback.gain.value, 0);
+  button.click();
+  volume.set('music', 42);
+  assert.equal(playback.gain.value, 0);
+  button.click();
+  assert.equal(playback.gain.value, 0.42);
+  visibility(true);
+  volume.set('music', 13);
+  assert.equal(playback.gain.value, 0);
+  visibility(false);
+  assert.equal(playback.gain.value, 0.13);
+});
 
 test('blocked autoplay offers Enable without silencing Play; one click unlocks one loop', async t => {
   const { button, game, playback, play } = menu(t, { policy: 'pending' });

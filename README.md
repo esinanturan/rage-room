@@ -33,7 +33,7 @@ Keep the chainsaw or drill on a surface to work through it. The spray can only p
 
 On a touchscreen, drag the left stick to move and swipe the room to look around. Tap the tool icon to switch. Tap the swatch to choose paint and a cap, then tap Done. Aim with the dot, then tap to hit or hold and drag to paint.
 
-The drill and West Coast stations each play three tracks. Put the spray can away to resume your drill track where you left off. The sound switch mutes music and effects together.
+The drill and West Coast stations each play three tracks. Put the spray can away to resume your drill track where you left off. Use **Game volume** in the lobby or press **Esc** during play to adjust **Music** and **Sound effects** separately. The sound switch mutes both without changing either level. Free4Talk starts at 20% music and 35% effects so voices stay clear. The controls affect only your game. Your browser remembers separate settings for Free4Talk and standalone play when storage is available.
 
 ## Graphics quality
 

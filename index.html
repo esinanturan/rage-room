@@ -85,6 +85,16 @@
           <button id="sound" type="button" aria-pressed="true">Sound on</button>
           <button id="menu" type="button" title="Return to the start screen">Exit</button>
         </div>
+        <div id="game-volume" class="game-volume" role="group" aria-label="Game volume">
+          <label>Music
+            <input type="range" min="0" max="100" data-volume="music" aria-label="Music volume" />
+            <span aria-hidden="true"></span>
+          </label>
+          <label>Sound effects
+            <input type="range" min="0" max="100" data-volume="effects" aria-label="Sound effects volume" />
+            <span aria-hidden="true"></span>
+          </label>
+        </div>
         <div class="quality">Graphics <button type="button" id="quality" class="choice"></button></div>
         <button id="fps-toggle" type="button" aria-pressed="true" aria-keyshortcuts="P">
           FPS counter <span aria-hidden="true">On</span>
@@ -168,6 +178,13 @@
             <path class="muted" d="m15.5 9 6 6m-6 0 6-6" />
           </svg>
         </button>
+        <button class="glass round" type="button" popovertarget="volume-panel" aria-label="Game volume" title="Game volume">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 7h4m5 0h9M3 17h10m5 0h3" />
+            <circle cx="9.5" cy="7" r="2.5" /><circle cx="15.5" cy="17" r="2.5" />
+          </svg>
+        </button>
+        <div id="volume-panel" popover></div>
         <button
           id="how-to"
           class="glass round"

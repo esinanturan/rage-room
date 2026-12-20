@@ -14,7 +14,7 @@ async function loadIntro(signal, context) {
 
 // The game gets the click (sound and pointer lock) immediately. Keep only
 // the glass and the last frame above it until the fragments have cleared.
-export function createFoyer(lobby, app) {
+export function createFoyer(lobby, app, volume) {
   const video = lobby.querySelector('video'),
     still = lobby.querySelector('#stage img');
   const button = lobby.querySelector('#quick-play'),
@@ -47,7 +47,7 @@ export function createFoyer(lobby, app) {
   reduced.addEventListener('change', motion, options);
   document.addEventListener('visibilitychange', motion, options);
   motion();
-  createMenuMusic(lobby.querySelector('#menu-sound'), document.querySelector('#sound'), loadIntro, events.signal, app);
+  createMenuMusic(lobby.querySelector('#menu-sound'), document.querySelector('#sound'), loadIntro, events.signal, app, volume);
   return async (event, audio, loading) => {
     events.abort();
     video.pause();

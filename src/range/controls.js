@@ -44,7 +44,7 @@ export function rangeControls(game, hud, match, pause) {
   hud.append(info, message, dock);
   const caption = document.createElement('p');
   caption.className = 'range-caption';
-  game.querySelector('.pause-actions').after(caption, menu);
+  game.querySelector('#game-volume').after(caption, menu);
 
   function choose(id) {
     if (!match.host() || (id === 'duel' && !match.canDuel) || pause.recovering || (id === match.mode && !finished)) return;

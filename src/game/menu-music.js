@@ -1,6 +1,6 @@
 // The game inherits the preference, not autoplay permission. A suspended
 // context needs an Enable click, even when the game should start with sound.
-export function createMenuMusic(button, sound, render, signal, app) {
+export function createMenuMusic(button, sound, render, signal, app, volume) {
   let enabled = history.state?.sound !== false;
   sound.setAttribute('aria-pressed', String(enabled));
   if (!window.AudioContext) {
@@ -70,13 +70,17 @@ export function createMenuMusic(button, sound, render, signal, app) {
         gain.connect(context.destination);
         context.addEventListener('statechange', update, options);
       }
-      gain.gain.value = 1;
+      gain.gain.value = (volume?.levels.music ?? 100) / 100;
       // A denied resume can stay pending indefinitely. Retry in the actual
       // gesture, and also queue resume if an earlier suspend is still pending.
       context.resume().then(update, update);
     }
     update();
   }
+
+  volume?.watch(({ music }) => {
+    if (gain && enabled && !app?.minimized && !document.hidden) gain.gain.value = music / 100;
+  }, signal);
 
   function unlock(event) {
     if (!enabled || active() || event.repeat || document.hidden) return;

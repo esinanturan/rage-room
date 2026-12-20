@@ -463,6 +463,72 @@ body.in-game {
 #sound[aria-pressed='false'] {
   color: #fffa;
 }
+.game-volume {
+  padding: 5px 14px;
+  font: 550 14px/1.2 system-ui, sans-serif;
+  color: #fff;
+}
+.pause .game-volume {
+  margin-top: 12px;
+  background: #ffffff0e;
+  border: 1px solid #ffffff38;
+  border-radius: 20px;
+}
+#volume-panel {
+  position: fixed;
+  inset: calc(max(4svh, 12px, env(safe-area-inset-top)) + 54px) max(4vw, 16px, env(safe-area-inset-right)) auto auto;
+  width: min(352px, 100vw - 32px);
+  margin: 0;
+  padding: 0;
+  background: #1a1919f5;
+  border: 1px solid #ffffff45;
+  border-radius: 20px;
+  box-shadow: 0 8px 24px #0005;
+}
+.game-volume label {
+  display: grid;
+  grid-template-columns: 7.4em minmax(0, 1fr) 3.5em;
+  align-items: center;
+  gap: 6px;
+  min-height: 42px;
+  user-select: none;
+}
+.game-volume label + label { border-top: 1px solid #ffffff20; }
+.game-volume span {
+  text-align: right;
+  color: #d7fb88;
+  font: 600 13px/1 var(--mono);
+}
+.game-volume input {
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  height: 40px;
+  cursor: pointer;
+  touch-action: pan-y;
+  background: linear-gradient(to right, #d7fb88 var(--level), #ffffff42 var(--level)) center / 100% 4px no-repeat;
+}
+.game-volume input::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 5px #0007;
+}
+.game-volume input::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 50%;
+  background: white;
+}
+@media (max-width: 365px) {
+  .game-volume { padding-inline: 9px; font-size: 12px; }
+  .game-volume label { grid-template-columns: 7.4em minmax(0, 1fr) 3.2em; }
+  .game-volume span { font-size: 12px; }
+}
 .game:not([data-loaded]) :is(#undo, #clear),
 .game[data-state='failed'] :is(#resume, #pause-fullscreen, #undo, #clear) {
   display: none;
@@ -834,7 +900,7 @@ body:has(dialog[open]) {
 .top .quality .choice {
   padding-left: 40px;
 }
-@media (max-width: 430px) {
+@media (max-width: 510px) {
   .apartment .top #menu-sound[aria-pressed='false']::before,
   .top .quality svg {
     display: none;
@@ -842,6 +908,8 @@ body:has(dialog[open]) {
   .top .quality .choice {
     padding-left: 14px;
   }
+  .apartment .top { gap: 7px; }
+  .apartment .top #menu-sound[aria-pressed='false'] { width: 46px; padding: 0; }
 }
 .apartment .top .round,
 .apartment dialog .close {
