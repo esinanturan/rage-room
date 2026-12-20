@@ -357,11 +357,52 @@ body.in-game {
   transform: translateY(-2px) rotate(45deg);
   pointer-events: none;
 }
-.pause .quality {
+.pause .quality,
+.pause #fps-toggle {
   margin-top: 8px;
   padding-left: 16px;
   border: 1px solid #ffffff4a;
   background: #ffffff12;
+}
+.pause #fps-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 46px;
+  border-radius: 24px;
+  padding-right: 16px;
+  font-size: 14px;
+  font-weight: 550;
+}
+#fps-toggle[aria-pressed='true'] span {
+  color: #d7fb88;
+}
+.pause #fps-toggle:hover {
+  background: #ffffff26;
+}
+#fps {
+  position: absolute;
+  top: calc(max(14px, env(safe-area-inset-top)) + 54px);
+  left: max(14px, env(safe-area-inset-left));
+  pointer-events: none;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: 20px;
+  background: #120f10cc;
+  color: #eeefe9;
+  font: 550 12px/1.25 system-ui, sans-serif;
+}
+#fps strong {
+  color: #d7fb88;
+  font-variant-numeric: tabular-nums;
+}
+.game:not([data-state='running']) #fps,
+.game figure.choosing-tool ~ #fps,
+#fps[hidden] {
+  display: none;
 }
 .pause .quality select {
   flex: 1;
@@ -369,8 +410,8 @@ body.in-game {
   text-align: right;
   color: #f1ffd2;
 }
-.game:not([data-loaded]) .quality,
-.game[data-state='failed'] .quality {
+.game:not([data-loaded]) :is(.quality, #fps-toggle),
+.game[data-state='failed'] :is(.quality, #fps-toggle) {
   display: none;
 }
 #sound[aria-pressed='false'] {

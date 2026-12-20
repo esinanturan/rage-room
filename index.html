@@ -60,6 +60,7 @@
         ></canvas>
       </figure>
       <p id="start" role="status"></p>
+      <div id="fps" hidden><strong>— FPS</strong><span></span></div>
       <div id="move-pad" role="group" aria-label="Drag to move"><span></span></div>
       <button
         id="pause"
@@ -84,6 +85,9 @@
           <button id="menu" type="button" title="Return to the start screen">Exit</button>
         </div>
         <label class="quality">Graphics <select id="quality"></select></label>
+        <button id="fps-toggle" type="button" aria-pressed="true" aria-keyshortcuts="P">
+          FPS counter <span aria-hidden="true">On</span>
+        </button>
         <ul id="crew" aria-label="Free4Talk participants"></ul>
         <div id="pause-keys" class="pause-keys">
           <dl data-input="keys">
@@ -99,6 +103,8 @@
             <dd>Click or Enter</dd>
             <dt>Pause</dt>
             <dd>Esc</dd>
+            <dt>Toggle FPS</dt>
+            <dd>P</dd>
             <dt data-fullscreen hidden>Fullscreen (optional)</dt>
             <dd data-fullscreen hidden>F while playing</dd>
           </dl>

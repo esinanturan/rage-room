@@ -22,6 +22,7 @@ import { advanceContact } from '../physics/tool-contact.js';
 import { buildRoom } from './room.js';
 import { contactLighting } from '../render/contact.js';
 import { preset } from './quality.js';
+import { setupFrameRate } from './frame-rate.js';
 import { apartmentSight } from '../render/sight.js';
 import { wetFilm } from '../materials/wet.js';
 import { crackMaterial } from '../physics/panes.js';
@@ -704,13 +705,17 @@ export async function play(data, { qa, audio, pause, app }) {
   const showArm = () => !drapes?.held;
   const poseArm = (age) =>
     swing.pose(age, 0.49 + 0.51 * room.power.value, input.gait, camera, poseTime, reduced.matches);
-  graphics.addEventListener('change', () => {
-    const next = preset(graphics.value);
-    renderer.setSize(next.width, next.height, false);
-    contact.resize(next);
-    resizeSun(next);
-    dirty = true;
-  });
+  const meter = setupFrameRate(
+    graphics,
+    (next) => {
+      renderer.setSize(next.width, next.height, false);
+      contact.resize(next);
+      resizeSun(next);
+      dirty = true;
+    },
+    running,
+  );
+  let previousDraw = null;
   let hadMist = false;
   function renderRoom(mist, crewOnly = false) {
     const lit = room.shell.visible;
@@ -760,6 +765,10 @@ export async function play(data, { qa, audio, pause, app }) {
     const ms = last ? at - last : 0;
     last = at;
     const dt = Math.min(0.1, ms * 0.001);
+    // Resize before drawing, since resizing clears the drawing buffer.
+    if (wheel?.open || document.hidden || app?.minimized) meter.reset();
+    else meter.tick(ms, previousDraw, document.hasFocus());
+    previousDraw = null;
     if (wheel?.open) {
       if (dirty) {
         render(Infinity);
@@ -824,6 +833,7 @@ export async function play(data, { qa, audio, pause, app }) {
       if (advance || contactNow || held) structure.draw(clock);
       room.tick(clock);
       render(age, crewMoved && !dirty && !advance && !fabric && poseTime >= sprayUntil);
+      previousDraw = 'room';
       lastPose = at;
       if (dirty || structure.awake) reticlePending = true;
       dirty = false;
@@ -835,6 +845,7 @@ export async function play(data, { qa, audio, pause, app }) {
       // Only the glove is breathing. Redisplay the cached colour and contact
       // buffers; do not rerun physics, the room, the mirror or the shadow pass.
       contact.resolve();
+      previousDraw = 'idle';
       if (showArm()) {
         poseArm(Infinity);
         swing.draw(renderer);

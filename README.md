@@ -23,6 +23,7 @@ Rage Room is a first-person physics sandbox in a furnished apartment. It runs in
 | Pull fabric | With any other tool, hold E, move, then release. |
 | Next track | Press R to skip to the next song on the current station. |
 | Pause, undo or restart | Press Esc to open the menu. You can undo up to 16 actions. |
+| Toggle the FPS counter | Press P or use **FPS counter** in the pause menu. |
 
 Both wheels keep the mouse captured. Release the key without moving to keep your selection. Press Esc to cancel and pause.
 
@@ -37,6 +38,10 @@ The drill and West Coast stations each play three tracks. Put the spray can away
 ## Graphics quality
 
 Choose a preset beside the sound button before playing, or press **Esc** and change **Graphics** during a round. Each player chooses independently. The browser remembers the selection when local storage is available.
+
+Choose **Auto** to target 60 FPS. It starts at Medium and steps down after sustained frame drops. It tries a higher preset after about eight seconds of smooth active play and waits longer to retry an upgrade that caused a slowdown. Background windows, minimized Free4Talk sessions and idle frames do not drive the adjustments. A slow device or a browser frame cap may still limit the frame rate.
+
+The FPS counter starts enabled. It shows the actual render rate and the current preset, including changes made by Auto. The **Idle** label means the room is reusing its last image and drawing the hand at about 30 FPS. Move, turn or use a tool to measure active gameplay.
 
 | Preset | Game resolution | Sun shadow map | Room anti-aliasing | Screen-space lighting |
 | --- | --- | --- | --- | --- |

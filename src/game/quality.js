@@ -9,6 +9,7 @@ export const presets = [
 ];
 
 export function preset(label) {
+  if (label === 'Auto') return presets[2];
   return presets.find((p) => p.label === label) ?? presets[3];
 }
 
@@ -21,11 +22,12 @@ export function setupQuality(controls) {
     // Third-party storage can be blocked in an embedded room.
   }
   for (const select of controls) {
+    select.add(new Option(select.id === 'quality' ? 'Auto · 60 FPS' : 'Auto', 'Auto'));
     for (const { label, width, height } of presets) {
       const text = select.id === 'quality' ? label + ' · ' + width + ' × ' + height : label;
       select.add(new Option(text, label));
     }
-    select.value = preset(saved).label;
+    select.value = saved === 'Auto' ? saved : preset(saved).label;
     select.addEventListener('change', () => {
       for (const control of controls) control.value = select.value;
       try {
