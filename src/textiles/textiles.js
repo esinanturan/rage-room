@@ -134,9 +134,22 @@ export function seamAt(hit, hits) {
 
 export const seamRadius = (stage) => 0.045 + 0.047 * Math.min(5, stage);
 
+// The printed pattern is fixed even as the garment moves. Decode each
+// stitch once, retaining double precision at the boundary of a cut.
+function garmentPattern(p, uv) {
+  if (!uv || (p.study !== 'shirt' && p.study !== 'jeans')) return;
+  const coords = new Float64Array(3 * uv.count),
+    v = new T.Vector3();
+  for (let i = 0; i < uv.count; i++) {
+    stitch(uv, i, v);
+    v.toArray(coords, 3 * i);
+  }
+  return coords;
+}
+
 // The outer face and the inside of the loose knit are both indexed. Remove
 // only triangles crossed by the slit. Picking and shadow depth see the same gap.
-function slit(p, patch, indices, rim, bedMarks) {
+function slit(p, patch, indices, rim, classified, coords) {
   const g = p.mesh.geometry,
     { fibreRest: rest, uv } = g.attributes,
     index = g.index;
@@ -145,7 +158,7 @@ function slit(p, patch, indices, rim, bedMarks) {
     corner = new T.Vector3();
   // Match front and reverse in material space through the depth of the
   // eiderdown. On a shirt, keep a nearby cuff out of a tear in the body.
-  const tailored = p.study === 'shirt' || p.study === 'jeans';
+  const tailored = !!coords;
   const saw = cut?.tool === 'saw';
   const mapped =
     p.study &&
@@ -153,7 +166,7 @@ function slit(p, patch, indices, rim, bedMarks) {
     (tailored || (!saw && p.role === 'duvet') || p.role === 'bathTowel' || p.role === 'curtain');
   const at = new T.Vector3();
   function pattern(i, v) {
-    if (tailored) stitch(uv, i, v);
+    if (tailored) v.fromArray(coords, 3 * i);
     else v.set(uv.getX(i), uv.getY(i), 0);
     return v;
   }
@@ -214,16 +227,13 @@ function slit(p, patch, indices, rim, bedMarks) {
     const k = key(a, b);
     if (!edges.delete(k)) edges.add(k);
   }
-  const stuffed = saw && (p.weave === 'foam' || p.weave === 'down'),
-    marks = bedMarks || (saw && new Uint8Array(n));
+  const bedMarks = cut?.bed && classified,
+    stuffed = saw && (p.weave === 'foam' || p.weave === 'down'),
+    marks = classified || (saw && new Uint8Array(n));
   function crossed(v) {
     const z = v.dot(normal);
     return Math.abs(z) < depth && inside(v.dot(tangent), v.dot(along) - z * slope);
   }
-  // Padding can have broad triangles fanning from a single centre vertex.
-  // Cut the whole fan around each affected stitch, on both sides of the pad.
-  if (stuffed && !bedMarks)
-    for (let i = 0; i < n; i++) marks[i] = crossed(corner.fromBufferAttribute(rest, i).sub(origin));
   let write = 0;
   const count = Math.min(index.count, g.drawRange.count);
   for (let i = 0; i < count; i += 3) {
@@ -234,7 +244,17 @@ function slit(p, patch, indices, rim, bedMarks) {
     // Both bed skins are densely sampled. Their stitches were classified
     // once with the pulse, not again for every adjacent triangle centroid.
     if (bedMarks) lost = (marks[a] | marks[b] | marks[c]) & 1;
-    else if (mapped) {
+    else if (coords) {
+      const u = a * 3,
+        v = b * 3,
+        w = c * 3;
+      lost =
+        (coords[u + 2] + coords[v + 2] + coords[w + 2]) * (1 / 3) === at.z &&
+        inside(
+          ((coords[u] + coords[v] + coords[w]) * (1 / 3) - at.x) * width,
+          ((coords[u + 1] + coords[v + 1] + coords[w + 1]) * (1 / 3) - at.y) * length,
+        );
+    } else if (mapped) {
       pattern(a, center)
         .add(pattern(b, corner))
         .add(pattern(c, corner))
@@ -245,7 +265,7 @@ function slit(p, patch, indices, rim, bedMarks) {
       const cross = p.role === 'duvet' ? y : x,
         run = p.role === 'duvet' ? x : y;
       lost = center.z === 0 && inside(cross, run);
-    } else if (stuffed && (marks[a] || marks[b] || marks[c])) lost = true;
+    } else if (stuffed && ((marks[a] | marks[b] | marks[c]) & 1)) lost = true;
     else {
       center
         .fromBufferAttribute(rest, a)
@@ -258,8 +278,8 @@ function slit(p, patch, indices, rim, bedMarks) {
     if (
       lost ||
       (face &&
-        (bedMarks
-          ? marks[a] === 2
+        (classified
+          ? marks[a] & 2
           : corner.fromBufferAttribute(rest, a).distanceToSquared(contact) < 0.15 ** 2) &&
         touches(a, b, c))
     ) {
@@ -288,7 +308,7 @@ function slit(p, patch, indices, rim, bedMarks) {
       edges.delete(k);
     }
   if (saw && edges.size) {
-    if (stuffed || bedMarks) marks.fill(0);
+    if (classified) marks.fill(0);
     for (const k of edges) marks[Math.floor(k / n)] = marks[k % n] = 1;
     for (let i = 0; i < write; i += 3)
       for (let j = 0; j < 3; j++) {
@@ -868,17 +888,23 @@ function sawResponse(w, age, tail, lift) {
   }
 }
 
-function panel(p, drapes, fibreMaterial) {
+function needsPadding(p) {
+  return p.study && !p.drape && p.weave === 'foam';
+}
+
+function padding(g) {
   // The moulded seat has a dense rounded edge but only a few long triangles
   // across the centre. Refine the closed skin once, never the rigid body.
+  const change = refine(g, 0.017, 18000, () => true);
+  if (!change.parents.length) return g;
+  const skin = refinedGeometry(g, change);
+  skin.computeBoundingBox();
+  return skin;
+}
+
+function panel(p, drapes, fibreMaterial, prepared) {
   let g = p.mesh.geometry;
-  if (p.study && !p.drape && p.weave === 'foam') {
-    const change = refine(g, 0.017, 18000, () => true);
-    if (change.parents.length) {
-      p.mesh.geometry = g = refinedGeometry(g, change);
-      g.computeBoundingBox();
-    }
-  }
+  if (needsPadding(p)) p.mesh.geometry = g = prepared ?? padding(g);
   const rest = g.attributes.fibreRest;
   const position = new T.BufferAttribute(drapes.vertices(p) ?? new Float32Array(3 * rest.count), 3).setUsage(
     T.DynamicDrawUsage,
@@ -888,7 +914,8 @@ function panel(p, drapes, fibreMaterial) {
     base = new T.Vector3();
   for (let i = 0; i < rest.count; i++) position.setXYZ(i, rest.getX(i), rest.getY(i), rest.getZ(i));
   g.setAttribute('position', position);
-  const settled = position.array.slice(),
+  const coords = garmentPattern(p, g.attributes.uv),
+    settled = position.array.slice(),
     trim = new Map(),
     rim = new Map(),
     waves = [];
@@ -974,22 +1001,26 @@ function panel(p, drapes, fibreMaterial) {
       weights = [],
       folds = [];
     const bed = primary && cut?.bed,
-      marks = bed && new Uint8Array(rest.count);
+      stuffed = primary && saw && (foam || p.weave === 'down'),
+      marks = primary && saw && (bed || stuffed || coords) && new Uint8Array(rest.count);
     const spread2 = spread * spread;
     let samples = 0;
     for (let i = 0; i < rest.count; i++) {
       base.fromBufferAttribute(rest, i);
       v.subVectors(base, origin);
       const d = v.lengthSq();
-      if (!bed && d >= spread2) continue;
+      // Bit 1 marks a cut stitch, bit 2 a potential contact face.
+      // Padding can be cut through both skins, even beyond the wave.
+      if (marks && (!bed || d < 0.25 ** 2) && base.distanceToSquared(patch.contact ?? origin) < 0.15 ** 2)
+        marks[i] = 2;
+      if (!bed && !stuffed && d >= spread2) continue;
       const x = v.dot(tangent),
         z = v.dot(normal),
         y = v.dot(along) - (bed ? z * patch.slope : 0);
-      if (bed) {
+      if (bed || stuffed) {
         // Follow the same projected path through the reverse skin, even
         // beyond the radius of the impact wave on a shallow approach.
-        if (Math.abs(z) < patch.depth && cut.distanceSq(x, y) < 1) marks[i] = 1;
-        else if (d < 0.25 ** 2 && base.distanceToSquared(patch.contact) < 0.15 ** 2) marks[i] = 2;
+        if (Math.abs(z) < patch.depth && cut.distanceSq(x, bed ? y : y - z * patch.slope) < 1) marks[i] |= 1;
         if (d >= spread2) continue;
       }
       const falloff = (1 - d / spread2) ** 2;
@@ -1062,7 +1093,7 @@ function panel(p, drapes, fibreMaterial) {
           g.setIndex(original.clone());
           torn = true;
         }
-        const changed = slit(p, patch, indices, rim, marks);
+        const changed = slit(p, patch, indices, rim, marks, coords);
         if (changed)
           for (const index of changed) {
             const old = trim.get(index),
@@ -1243,13 +1274,25 @@ export function createTextiles(parts) {
       );
     return fibres.get(map);
   }
+  // Prepare the seat off-scene. Keep the authored surface for rendering
+  // and picking until an actual hit activates the deformable skin.
+  const cushions = new WeakMap();
   function prime(variants, triangle) {
+    for (const p of soft) {
+      if (panels.has(p) || !needsPadding(p)) continue;
+      const g = p.mesh.geometry;
+      if (!cushions.has(g)) cushions.set(g, padding(g));
+    }
     const printed = soft.find((p) => p.mesh.material.map);
     if (printed) variants.add(new T.Mesh(triangle, fibreMaterial(printed.mesh.material.map)));
     variants.add(new T.Mesh(triangle, fibreMaterial()));
   }
   function redraw(p) {
-    if (!panels.has(p)) panels.set(p, p.weave === 'pile' ? createRug(p) : panel(p, drapes, fibreMaterial));
+    if (!panels.has(p)) {
+      const g = p.mesh.geometry;
+      panels.set(p, p.weave === 'pile' ? createRug(p) : panel(p, drapes, fibreMaterial, cushions.get(g)));
+      cushions.delete(g);
+    }
     const cloth = panels.get(p);
     active.add(cloth);
     return cloth;

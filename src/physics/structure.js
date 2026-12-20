@@ -1281,7 +1281,6 @@ export function createStructure(scene, room, chips, audio, camera) {
     room.refresh();
   }
   function strike(hit) {
-    fixedShadows = -1;
     const target = parts[hit.piece],
       rng = createRng(hit.seed + 517);
     // A cut half has a thin, individually paintable pulp skin. Carry the
@@ -1312,6 +1311,8 @@ export function createStructure(scene, room, chips, audio, camera) {
       hit.effect = saw ? 'Kerf deepened' : 'Bore deepened';
       return;
     }
+    // Paint and shallow motor cuts leave all fixed contacts in place.
+    fixedShadows = -1;
     if (saw && p.apartment && !p.loose && !p.free && motion.rake(p, hit)) {
       room.refresh();
       if (p.study === 'glasses' && p.free) {

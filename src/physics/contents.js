@@ -152,6 +152,11 @@ function batch(kind, sample, limit) {
 export function createSpill(scene, groups, limit, add) {
   const euler = new T.Euler(),
     rotation = new T.Quaternion();
+  // The book uses plain instanced stock, unlike the fluttering paper chips.
+  // Include the colour stream in the apartment's one-pixel warm-up draw.
+  const pages = (groups.page0 = batch('page', null, limit));
+  pages.setColorAt(0, new T.Color());
+  scene.add(pages);
   return function spill(world, hit, frame) {
     const { kind, origin, samples } = hit.spill,
       { nx, nz } = hit;

@@ -94,6 +94,9 @@ test('static contact shadows survive debris updates and undo without repeated up
   structure.draw();
   assert.equal(matrices.version, version);
   matrices.clearUpdateRanges(); // Three has uploaded the fixed contact.
+  structure.strike({ piece: board.index, seed: 7, tool: 'saw', pressure: 1 });
+  structure.draw();
+  assert.equal(matrices.version, version);
   chips.emit({ point: new T.Vector3(0, 0.03, 0), kind: 'wood', scatter: 3, nx: 0, nz: 1, seed: 7 }, 0);
   structure.draw();
   assert.ok(shadows.count > 1);
@@ -103,6 +106,19 @@ test('static contact shadows survive debris updates and undo without repeated up
   assert.equal(shadows.count, 1);
   assert.equal(matrices.updateRanges[0].start, 0);
   assert.deepEqual(matrices.array.slice(0, 16), fixed);
+});
+
+test('book pages use the empty pool and shader attributes present during loading', async (t) => {
+  const { scene, start } = room();
+  const { chips, structure } = await start(t);
+  const pages = scene.getObjectByName('page');
+  assert.equal(pages.count, 0);
+  const colors = pages.instanceColor;
+  assert.ok(colors);
+  chips.emit({ spill: { kind: 'page', origin: new T.Vector3(0, 1, 0) }, nx: 0, nz: 1, seed: 7 }, 0);
+  structure.draw();
+  assert.ok(pages.count > 0);
+  assert.equal(pages.instanceColor, colors);
 });
 
 test('the deck unfolds into authored playing cards, not a second deck, and rewinds mid-fan', async (t) => {

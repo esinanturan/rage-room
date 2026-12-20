@@ -709,6 +709,24 @@ function articlePanel(study, role, id, y, width = 0.32, depth = 0.24) {
   return p;
 }
 
+test('successive saw cuts follow the same shirt pattern after restart', () => {
+  const p = articlePanel('shirt', 'garment', 1, 0.5),
+    cloth = createTextiles([p]),
+    g = p.mesh.geometry;
+  function cut(stage) {
+    const h = { ...contact(p), tool: 'saw', stage };
+    h.localPoint.copy(p.center);
+    cloth.hit(p, h, stage);
+    return g.index.array.slice(0, g.drawRange.count);
+  }
+  const first = cut(1),
+    widened = cut(2);
+  assert.ok(first.length < g.index.count && widened.length < first.length && widened.length > 0);
+  cloth.clear();
+  assert.deepEqual(cut(1), first);
+  assert.deepEqual(cut(2), widened);
+});
+
 test('tailored skin and bounds match the scalar fit through motion, fracture and release', () => {
   const p = articlePanel('shirt', 'garment', 1, 0.5);
   const sheet = article(p), g = p.mesh.geometry;
@@ -762,6 +780,8 @@ test('a sparse upholstered chair compresses at the centre; torn foam and the sup
   pad.parent = wood.parent = undefined;
   const joints = createJoints(new Map([[12, [wood, pad]]])),
     cloth = createTextiles([pad, wood]);
+  cloth.prime(new T.Group(), new T.BufferGeometry());
+  assert.equal(pad.mesh.geometry, g);
   const ray = new T.Raycaster(new T.Vector3(0, 0.6, 0), new T.Vector3(0, -1, 0));
   const top = () => ray.intersectObject(pad.mesh, false)[0].point.y;
   const initial = top(),
@@ -771,6 +791,7 @@ test('a sparse upholstered chair compresses at the centre; torn foam and the sup
     h.stage = stage;
     assert.equal(joints.release(pad, h).size, 0);
     cloth.hit(pad, h, stage);
+    assert.ok(pad.mesh.geometry.attributes.position.count > g.attributes.position.count);
     cloth.tick(stage + 0.05);
     const low = top();
     assert.ok(low > 0.437 && low < initial - 0.005);
