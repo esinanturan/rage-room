@@ -360,3 +360,78 @@ test('the owner picks a reachable surface and replicates a cut and paint from an
   mesh.geometry.dispose();
   mesh.material.dispose();
 });
+
+test('a prefetched snapshot replaces old contacts and preserves a live tail exactly once', async (t) => {
+  const a = frame(), b = frame(), first = game(), second = game();
+  a.ready(owner);
+  b.ready(guest);
+  const host = sharedRoom(a.app, first), client = sharedRoom(b.app);
+  t.after(() => { host.close(); client.close(); });
+  for (let n = 0; n < 535; n++) host.submit({ n });
+  first.capture = () => ({ wall: 7, floor: 2 });
+  let received;
+  second.install = function* (value) { received = value; yield; };
+  const transfer = (src, dest, id) => {
+    for (const [{cmd, data, to}] of src.sent.splice(0))
+      if (cmd === 'MESSAGE' && to) dest.receive('MESSAGE', JSON.parse(JSON.stringify(data)), id);
+  };
+  const deadline = performance.now() + 1500;
+  while (!a.sent.some(([m]) => m.data?.type === 'snapshot') && performance.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+    transfer(b, a, guest.id);
+  }
+  assert.ok(a.sent.some(([m]) => m.data?.type === 'snapshot'));
+  transfer(a, b, owner.id);
+  host.submit({ n: 535 });
+  transfer(a, b, owner.id);
+  await client.attach(second, async () => {});
+  assert.deepEqual(received, { wall: 7, floor: 2 });
+  assert.deepEqual(second.hits, [[owner.id, 535, 535, true]]);
+  assert.equal(client.count, 536);
+  assert.equal(client.synced, true);
+});
+
+test('material snapshots coalesce motor scars, preserve paint order and remap panel references', async () => {
+  const { Vector3 } = await import('three');
+  const { captureDamage, installDamage } = await import('../src/game/room-damage.js');
+  const localPoint = new Vector3(1, 2, 3), localNormal = new Vector3(1, 0, 0);
+  const saw = { piece: 1, localPoint, localNormal, tool: 'saw', cut: { angle: 0, radius: 0.08 } };
+  const panel = { index: 1 };
+  panel.self = panel;
+  const blow = { piece: 1, tool: 'axe', localPoint, localNormal, stage: 3,
+    plaster: { normal: localNormal, point: localPoint, panels: [panel], index: 2 } };
+  const stamp = { x: 1, y: 2, x0: 1, y0: 2, r: 0.05, plane: 1, dose: 1, cap: 2, color: 0,
+    chart: { piece: 1, n: localNormal, up: new Vector3(0, 1, 0), right: new Vector3(0, 0, 1) } };
+  const surfaces = JSON.parse(JSON.stringify(captureDamage(
+    [saw, { ...saw, cut: { angle: 0, radius: 0.15 } }, saw, blow], [[2, stamp]])));
+  const marks = [], hits = [], part = { index: 1, id: 27 };
+  const room = { parts: [null, part], mark: h => marks.push(h.tool) };
+  const material = { add: h => marks.push(h.cut.radius), spray: { raster: s => marks.push(s.chart.n.x) } };
+  Array.from(installDamage(surfaces, room, material, [], hits));
+  assert.deepEqual(marks, [0.15, 1, 0.08, 'axe']);
+  assert.equal(hits[0].plaster.panels[0], part);
+  assert.ok(hits[0].plaster.point.equals(localPoint));
+});
+
+test('a restart discards an incomplete multi-packet snapshot and ignores its late continuation', async (t) => {
+  const { encodeRoom, decodeRoom } = await import('../src/game/room-transfer.js');
+  const data = { values: Array.from({length: 2400}, (_, i) => Math.sin(i)) };
+  const parts = await encodeRoom(data);
+  assert.ok(parts.length > 1);
+  assert.deepEqual(await decodeRoom(parts), data);
+  const b = frame();
+  b.ready(guest);
+  const client = sharedRoom(b.app);
+  t.after(() => client.close());
+  function packet(i) {
+    b.receive('MESSAGE', { type: 'snapshot', round: 'old', at: 100, total: 100,
+      i, n: parts.length, data: parts[i], done: i === parts.length - 1 }, owner.id);
+  }
+  packet(0);
+  b.receive('MESSAGE', {type: 'round', round: 'new'}, owner.id);
+  for (let i = 1; i < parts.length; i++) packet(i);
+  b.receive('MESSAGE', {type: 'page', at: 0, total: 0, done: true, entries: [], round: 'new'}, owner.id);
+  await client.attach(game(), async () => assert.fail('nothing to restore'));
+  assert.equal(client.count, 0);
+  assert.equal(client.synced, true);
+});

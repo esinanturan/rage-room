@@ -69,15 +69,21 @@ Rapier runs two 120 Hz steps per simulation tick on every preset. With 64 or mor
 
 To play on different devices, open your Free4Talk room with `?app-store-dev=true` and choose **App Store → Add New App**. Use **Rage Room** and the endpoint `https://esinanturan.github.io/rage-room/app` without a trailing slash. Only the host needs to add the app.
 
-Opening the game in its own tab starts single-player mode. Inside a Free4Talk room, the owner opens **App Store → Rage Room → Start**, then presses **Play**. Guests click the app icon on the owner's participant tile and press **Play** to join the same apartment. Move away from the shared spawn point to see each other's work suits. Pause to see the app participants, their suit colors and their roles. Free4Talk handles voice.
+Opening the game in its own tab starts single-player mode. Inside a Free4Talk room, the owner opens **App Store → Rage Room → Start**, then presses **Play**. Guests click the app icon on the owner's participant tile and press **Play** to join the selected scene. Move away from the shared spawn point to see each other's work suits. Pause to see the app participants, their suit colors and their roles. Free4Talk handles voice.
 
-Switching windows or tabs in Free4Talk releases held controls and keeps the game running. Click the game to refocus. If the iframe blocks mouse lock, move the mouse to aim or rest it near an edge to keep turning. For a long turn, hold **C** and move the mouse a little away from the centre in the desired direction. The camera keeps turning even if the cursor crosses the frame. Release **C** to stop. The centre dot remains your aim point. Use Esc or the pause button to pause your own view and audio while the app continues to receive events.
+Switching windows or tabs in Free4Talk releases held controls and keeps the game running. Click the game to refocus. If the iframe blocks mouse lock, move the mouse to aim or rest it near an edge to keep turning. For a long turn, hold **C** and move the mouse a little away from the centre in the desired direction. The camera keeps turning even if the cursor crosses the frame. Release **C** to stop. The game hides the system cursor on the active canvas. The centre dot remains your aim point. Use Esc or the pause button to pause your own view and audio while the app continues to receive events.
 
 Each suit carries its player's selected tool, including the chosen paint colour on the spray can. Watch the visor, shoulders and hands to see where a player is looking and swinging. A suit-coloured dot previews the surface under their reticle within reach, updated up to ten times a second. A brief gold flash marks the contact confirmed by the owner. The game allows hits up to 2.2 metres away, so the flash can be beyond the tip of the tool.
 
 The owner can restart the apartment for everyone. Undo is disabled during shared play. The owner leaving ends the round. Guests wait for the owner to return and start again.
 
-When joining a damaged apartment, the game fetches the owner's action history while loading assets. **Restoring shared room** shows the actions applied. A brief **Settling debris** step lets loose pieces fall before play starts. Old sparks, sounds and flying chips are skipped. New actions stay in order while the guest catches up.
+When joining a damaged apartment, the game requests a compressed snapshot while the assets load. **Restoring room snapshot** rebuilds the current fragments, poses and surface marks. Pause after joining to see the time to play, actions covered and loose body count. If the snapshot is unavailable, **Restoring shared room** uses the contact log. New actions stay in order while the guest catches up.
+
+### Poligon
+
+In the lobby, select **Poligon · Shooting range** and press **Play**. In Free4Talk the owner selects the scene. To switch scenes, everyone should exit to the lobby first.
+
+Aim with the mouse or arrow keys, hold Shift or the right mouse button to zoom, click or press Enter to shoot, and press R to reload. On touchscreens drag to aim and use the on-screen buttons. Five paper targets score up to ten points per shot. Pause to compare scores. The owner can reset scores and replace the targets. The range generates its own textures and geometry locally.
 
 ### Developer preview
 
@@ -99,10 +105,10 @@ The helper reuses installed dependencies and content when present. On a clean ch
 | Area | Behavior |
 | --- | --- |
 | [Iframe](src/game/free4talk.js) | Verifies the parent window and origin, handles the [Free4Talk handshake](https://github.com/daoquangphuong/app-store/blob/main/Integration-Protocol.md), and uses current room membership to route messages. Temporary IDs stay in memory. The pause menu displays names through Free4Talk's sandboxed profile frames. |
-| [Room state](src/game/shared-room.js) | The owner sequences accepted contacts over TCP. A guest downloads history in pages of 12 while loading the apartment. Replay checks a 3 ms budget after each action and skips old impact effects. The joining counter tracks applied actions. Live events stay in order and sequence gaps trigger catch-up. Restart clears queued actions. Each round allows 2,400 accepted actions, including individual motor and paint samples. |
+| [Room state](src/game/shared-room.js) | The owner sequences accepted contacts over TCP. A joining guest requests a bounded, compressed snapshot. It includes cut geometry recipes, current body transforms and velocities, loaded surfaces and motor pressure. The guest installs the state in slices, then processes contacts after the snapshot sequence. Older clients and recovery use pages of 12 actions. Live events stay in order and sequence gaps trigger catch-up. Restart clears queued actions. Each round allows 2,400 accepted actions, including individual motor and paint samples. |
 | [Contact resolution](src/game/shared-contacts.js) | The owner raycasts from the acting player's camera with the normal 2.2 m reach. Each browser rebuilds the hit from the apartment part, optional shard, surface coordinates and normals. The action sequence seeds damage. Saw pressure and paint continuity are tracked per player and gesture. |
 | [Rendering](src/game/crew.js) | Player poses travel over UDP at up to 10 Hz, dropping to a 1 Hz heartbeat at rest. Interpolated player models stay outside collision and picking. [Held tools](src/render/crew-gear.js) reuse the first-person geometry and materials. The visors and equipment share a single batch on browsers supporting WebGL multi-draw. |
-| [Simulation](src/game/play.js) | Clients run their own fixed-step Rapier and cloth simulations. They share tool hits, spray and front-door targets. Debris, collision-triggered breaks, blocked doors, cloth pulling and the exact placement of moving fragments can differ. Late joins replay contacts without a physics snapshot. |
+| [Simulation](src/game/play.js) | Clients run their own fixed-step Rapier and cloth simulations. They share tool hits, spray and front-door targets. Debris, collision-triggered breaks, blocked doors, cloth pulling and the exact placement of moving fragments can differ. Late joins restore rigid pieces directly. Short-lived effects and cloth dynamics remain local. |
 
 The game assumes cooperative participants. Camera poses are client supplied. There is no separate game server, account system, host migration or persistent room history. See the [platform privacy and traffic requirements](https://github.com/daoquangphuong/app-store/blob/main/Before-You-Start.md).
 

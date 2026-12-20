@@ -1,3 +1,4 @@
+import { bodyState, setBody } from './room-shapes.js';
 import * as T from 'three';
 import R from '@dimforge/rapier3d-compat';
 import { isAssembly } from './joints.js';
@@ -336,7 +337,7 @@ export function createMobility(room, chips, audio, clinks) {
     if (g.parts[0].apartment && balanced(g)) return;
     drop(g, 0, 0, false);
   }
-  function drop(g, x, z, tip) {
+  function drop(g, x, z, tip, cascade = true) {
     stop(g);
     remember(g);
     const { size: s } = g;
@@ -385,7 +386,7 @@ export function createMobility(room, chips, audio, clinks) {
     falling.add(g);
     clinks.arm(body, g.parts.find((p) => p.kind === 'screen' && !p.loose) ?? base(g), s);
     if (tip) unseat(g, body, x, z);
-    for (const child of g.children)
+    if (cascade) for (const child of g.children)
       if (child.handle === undefined && carriedLoad(child)) drop(child, x * 0.85, z * 0.85, false);
   }
   // Carry a stack by its original bearing. Once sliding starts, Rapier owns
@@ -706,6 +707,23 @@ export function createMobility(room, chips, audio, clinks) {
     return shifted;
   }
   return {
+    captureRoom() {
+      return Array.from(moved, g => [g.id, g.pose.toArray(),
+        g.handle === undefined ? null : bodyState(chips.world.getRigidBody(g.handle))]);
+    },
+    installRoom(records) {
+      for (const [id, pose, state] of records) {
+        const g = groups.get(id);
+        if (!g || moved.has(g) || pose.length !== 16 || !pose.every(Number.isFinite)) throw Error('Invalid assembly');
+        remember(g);
+        g.pose.fromArray(pose);
+        if (state && g.parts.some(p => !p.loose)) {
+          drop(g, 0, 0, false, false);
+          setBody(chips.world.getRigidBody(g.handle), state);
+        }
+        apply(g);
+      }
+    },
     detach,
     hit,
     loseSupport,

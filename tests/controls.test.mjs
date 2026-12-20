@@ -581,3 +581,21 @@ test('reduced motion retains sprint and jump without sway or exposure', (t) => {
   assert.deepEqual(camera.position, feet);
   assert.equal(input.gait.travel.length(), 0);
 });
+
+test('moving before the first embedded click still tries pointer lock once and fires normally', (t) => {
+  const { canvas, state } = scene(t, 0, true, true);
+  Object.assign(document, { activeElement: canvas, hasFocus: () => true });
+  Object.assign(window, { innerWidth: 640, innerHeight: 480 });
+  let attempts = 0;
+  canvas.requestPointerLock = () => {
+    attempts++;
+    throw new Error('sandboxed');
+  };
+  pointer(canvas, 'pointermove', 1, { buttons: 0, movementX: 12, clientX: 300, clientY: 200 });
+  pointer(canvas, 'pointerdown');
+  pointer(canvas, 'pointerup');
+  pointer(canvas, 'pointerdown');
+  pointer(canvas, 'pointerup');
+  assert.equal(attempts, 1);
+  assert.equal(state.events.length, 2);
+});

@@ -562,6 +562,25 @@ export function createMechanisms(room, chips, motion, audio) {
     strike,
     detach,
     step,
+    captureRoom() {
+      return snapshot().map(([m, s, active]) => [m.driver.index, { ...s,
+        socket: s.socket?.p.index, wear: s.wear && Array.from(s.wear, ([p, w]) => [p.index, w]) }, active]);
+    },
+    installRoom(rows) {
+      restore(rows.map(([index, s, active]) => {
+        const m = drivers.get(room.parts[index]);
+        if (!m) throw Error('Unknown mechanism');
+        s.socket = m.sockets?.find(socket => socket.p.index === s.socket);
+        if (s.wear) s.wear = new Map(s.wear.map(([i, w]) => [room.parts[i], w]));
+        return [m, s, active];
+      }));
+      for (const m of states.keys()) for (const { p } of m.members) if (attached(p)) {
+        const b = chips.world.getRigidBody(p.handle);
+        b.setBodyType(R.RigidBodyType.KinematicVelocityBased, false);
+        b.setTranslation(p.center, false);
+        b.setRotation(rotation.setFromRotationMatrix(p.fit), false);
+      }
+    },
     snapshot,
     restore,
     metrics,

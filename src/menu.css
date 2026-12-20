@@ -122,6 +122,9 @@ body.in-game {
   cursor: crosshair;
   touch-action: none;
 }
+.game[data-state='running'] figure.walking canvas {
+  cursor: none;
+}
 .game figure.walking:after {
   content: '';
   position: absolute;
@@ -752,6 +755,25 @@ body:has(dialog[open]) {
     radial-gradient(ellipse at center, #10091670, transparent 72%),
     linear-gradient(0deg, #12070b61, transparent 42%, #0c070929);
 }
+.apartment .scene-picker {
+  position: absolute;
+  z-index: 1;
+  right: max(4vw, 16px, env(safe-area-inset-right));
+  bottom: max(4svh, 12px, env(safe-area-inset-bottom));
+}
+.scene-picker select {
+  field-sizing: content;
+  padding-left: 18px;
+}
+.scene-picker select:disabled {
+  color: inherit;
+  opacity: 1;
+  cursor: default;
+}
+@media (max-width: 470px) {
+  .apartment .scene-picker { right: 50%; transform: translateX(50%); }
+  body.in-lobby #room-status { bottom: auto; top: 74px; font-size: 11px; }
+}
 .apartment .top {
   position: absolute;
   z-index: 1;
@@ -902,7 +924,7 @@ body:has(dialog[open]) {
   opacity: 0;
   pointer-events: none;
 }
-.apartment.breaking .top {
+.apartment.breaking :is(.top, .scene-picker) {
   opacity: 0;
   transition: opacity 0.19s ease-in;
 }

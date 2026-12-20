@@ -367,7 +367,7 @@ export function createLanding(room, chips) {
       tears: Array.from(scars, ([i, { depth, target }]) => [i, depth, target]),
     };
   }
-  function restore(state) {
+  function restore(state, joining = false) {
     ({ angle, speed, rest, blocked, driving, settling } = state);
     wear.clear();
     for (const [p, value] of state.wear) wear.set(p, value);
@@ -384,6 +384,12 @@ export function createLanding(room, chips) {
       if (depth < target) straining = true;
     }
     place(angle, false);
+    if (joining && angle) for (const p of members.keys()) if (!p.loose) {
+      const body = chips.world.getRigidBody(p.handle);
+      body.setBodyType(R.RigidBodyType.KinematicVelocityBased, false);
+      body.setTranslation(p.center, false);
+      body.setRotation(rotation, false);
+    }
   }
   function metrics() {
     return { angle, rest, speed, blocked, wear: wear.get(door) ?? 0 };

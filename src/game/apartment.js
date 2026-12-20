@@ -323,7 +323,11 @@ export async function loadApartment(colors, renderer, lifetime, cache, entered) 
   // independent and remains selectable right up to the actual Play click.
   const inLobby = !document.querySelector('#lobby').inert;
   if (inLobby) warm();
-  await entered;
+  if ((await entered).range) {
+    batch.abort();
+    await warming?.catch(() => {});
+    return null;
+  }
   limit = textureSize(document.querySelector('#quality').value, navigator.deviceMemory);
   cache?.prune(new Set(Object.values(urls)));
   for (const name of textures.keys()) files.add(texturePack(name)[0]);

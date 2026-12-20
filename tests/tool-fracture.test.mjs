@@ -45,6 +45,7 @@ async function game(t, ...pieces) {
     g.setAttribute('outside', new T.Uint8BufferAttribute(new Uint8Array(n).fill(1), 1));
   }
   const room = {
+    shared: true,
     box,
     parts: [null, ...pieces],
     byId: Map.groupBy(pieces, (p) => p.id),
@@ -685,4 +686,26 @@ test('desk and chair keep their bearings under a local dent, then shed narrow fr
     assert.equal(p.mesh.geometry, original);
     assert.ok(Math.abs(height(0) - top) < 1e-6);
   }
+});
+
+test('a shared snapshot rebuilds current cut slots and settled transforms without striking again', async (t) => {
+  const make = () => part('prop', 'body', [0.38, 0.03, 0.22]);
+  const a = make(), b = make();
+  const host = await game(t, a), peer = await game(t, b);
+  const initial = peer.world.snapshot();
+  host.hit(a, 'saw', 3);
+  assert.equal(a.shards.length, 2);
+  host.advance(160);
+  const state = JSON.parse(JSON.stringify(host.world.captureRoom()));
+  for (const _ of peer.world.installRoom(state)) { /* drain loader */ }
+  assert.equal(peer.world.count, host.world.count);
+  for (const [i, shard] of b.shards.entries()) {
+    const original = a.shards[i];
+    assert.deepEqual(shard.mesh.geometry.attributes.position.array, original.mesh.geometry.attributes.position.array);
+    assert.ok(new T.Vector3().copy(peer.body(shard).translation()).distanceTo(host.body(original).translation()) < 0.001);
+    assert.equal(peer.body(shard).isSleeping(), host.body(original).isSleeping());
+  }
+  peer.world.restore(initial);
+  assert.equal(peer.world.count, 0);
+  assert.equal(b.shards, null);
 });

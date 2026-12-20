@@ -1,5 +1,7 @@
-// A round is an ordered log of owner-resolved contacts. Pull small pages on
-// join so a slow guest never queues an unbounded burst on the voice channel.
+import { decodeRoom, encodeRoom, validPart } from './room-transfer.js';
+
+// Snapshots cover the prefix ending at a specific owner sequence number.
+// Keep the bounded log for older clients, repair and the live tail.
 const capacity = 2400,
   pageSize = 12;
 const index = (n) => Number.isInteger(n) && n >= 0 && n <= capacity;
@@ -9,10 +11,13 @@ const validEntry = (entry) => typeof entry?.id === 'string' && entry.id.length <
 export function sharedRoom(app, game) {
   const connection = new AbortController();
   const log = [],
+    sending = new Map(),
     pending = new Map(),
     live = new Set(),
     limits = new Map();
-  let owner,
+  let incoming,
+    fallback = false,
+    owner,
     self,
     peers = [],
     round,
@@ -33,7 +38,7 @@ export function sharedRoom(app, game) {
   const hosting = () => owner != null && owner === self;
   // The next network offset can lead the simulated world by up to one
   // bounded round. Never acknowledge input until both offsets agree.
-  const received = () => count + pending.size;
+  const received = () => (incoming?.ready ? incoming.at : count) + pending.size;
   function status() {
     if (!game) return;
     const host = hosting();
@@ -49,7 +54,8 @@ export function sharedRoom(app, game) {
     clearTimeout(retry);
     if (!owner || hosting() || complete) return;
     retry = setTimeout(() => {
-      send([owner], 'join', { at: received() });
+      const at = received();
+      send([owner], 'join', !fallback && !at && (!game || restoring) ? { at, snapshot: true } : { at });
       pull(3000);
     }, delay);
   }
@@ -58,6 +64,9 @@ export function sharedRoom(app, game) {
     clearTimeout(draining);
     draining = undefined;
     pending.clear();
+    sending.clear();
+    incoming = undefined;
+    fallback = false;
     total = 0;
     complete = false;
     if (round != null) game?.reset();
@@ -114,6 +123,65 @@ export function sharedRoom(app, game) {
     }
     status();
   }
+  function page(from, at) {
+    const entries = log.slice(at, at + pageSize);
+    const done = at + entries.length === count;
+    if (done) live.add(from);
+    else live.delete(from);
+    send([from], 'page', { at, entries, done, total: count });
+  }
+  async function publish(from) {
+    const at = count, token = {};
+    sending.set(from, token);
+    live.delete(from);
+    const current = () => sending.get(from) === token && !connection.signal.aborted;
+    try {
+      // Capture synchronously. A strike during compression belongs to the tail.
+      const parts = await encodeRoom(game.capture());
+      for (const [i, data] of parts.entries()) {
+        if (!current()) return;
+        const done = i === parts.length - 1 && count === at;
+        if (done) live.add(from);
+        send([from], 'snapshot', { i, n: parts.length, at, total: count, data, done });
+        if (i < parts.length - 1) await new Promise(resolve => setTimeout(resolve, 12));
+      }
+    } catch (error) {
+      console.warn('Could not capture room', error);
+      if (current()) page(from, 0);
+    } finally {
+      if (current()) sending.delete(from);
+    }
+  }
+  function retryPages() {
+    incoming = undefined;
+    fallback = true;
+    pending.clear();
+    complete = false;
+    count = 0;
+    pull();
+  }
+  function receivePart(msg) {
+    if (synced || complete || fallback || count || pending.size || incoming?.ready) return;
+    if (round == null && msg.i === 0) reset(msg.round);
+    if (round !== msg.round) return;
+    if (game && !restoring) return retryPages();
+    if (!validPart(msg) || !index(msg.at) || !msg.at || !index(msg.total) || msg.total < msg.at)
+      return retryPages();
+    if (!incoming) incoming = { at: msg.at, n: msg.n, parts: [] };
+    const { at, n, parts } = incoming;
+    if (msg.at !== at || n !== msg.n || msg.i !== parts.length) return retryPages();
+    parts.push(msg.data);
+    total = msg.total;
+    clearTimeout(retry);
+    if (parts.length < n) {
+      retry = setTimeout(retryPages, 2000);
+      return;
+    }
+    incoming.ready = true;
+    incoming.data = decodeRoom(parts).catch(() => null);
+    complete = msg.done === true && at === total;
+    if (!complete) pull(20);
+  }
   app.receive((from, msg) => {
     if (msg.type === 'pose' && synced && msg.round === round) {
       if (allowed(from, 'pose', 35)) game?.pose(from, msg.pose, msg.tool, msg.active, msg.color, msg.aim);
@@ -122,16 +190,18 @@ export function sharedRoom(app, game) {
     if (hosting()) {
       if (msg.type === 'join' && index(msg.at) && allowed(from, 'join', 15)) {
         const at = msg.round === round && msg.at <= count ? msg.at : 0;
-        const entries = log.slice(at, at + pageSize);
-        const done = at + entries.length === count;
-        if (done) live.add(from);
-        else live.delete(from);
-        send([from], 'page', { at, entries, done, total: count });
+        if (!at && msg.snapshot === true && count && game?.capture) {
+          if (!sending.has(from) && allowed(from, 'capture', 1000)) void publish(from);
+        } else {
+          sending.delete(from);
+          page(from, at);
+        }
       } else if (game && msg.type === 'input' && msg.round === round && live.has(from) && allowed(from, 'input', 40))
         commit(from, msg.input);
       return;
     }
     if (from !== owner || !validRound(msg.round)) return;
+    if (msg.type === 'snapshot') return receivePart(msg);
     if (msg.type === 'round') {
       if (msg.round !== round) reset(msg.round);
       return;
@@ -186,7 +256,7 @@ export function sharedRoom(app, game) {
       owner = next;
       reset(hosting() ? crypto.randomUUID() : null);
     }
-    for (const set of [live, limits]) for (const id of set.keys()) if (!peers.includes(id)) set.delete(id);
+    for (const set of [live, limits, sending]) for (const id of set.keys()) if (!peers.includes(id)) set.delete(id);
     game?.members(peers);
     status();
   }, connection.signal);
@@ -200,12 +270,45 @@ export function sharedRoom(app, game) {
     async attach(world, restore) {
       game = world;
       game.members(peers);
-      // The initial apartment is still behind the loader. Drain buffered
-      // contacts without drawing every intermediate state. A stalled owner
-      // must not trap the guest on this screen.
-      if (restore && pending.size) {
+      if (restore && !hosting() && owner && !synced) {
         restoring = true;
         try {
+          const start = performance.now();
+          while (owner && !hosting() && !complete && !pending.size && !incoming?.ready) {
+            if (performance.now() - start > (incoming ? 4500 : 1500)) {
+              retryPages();
+              break;
+            }
+            await new Promise(resolve => setTimeout(resolve, 20));
+          }
+          const packet = incoming;
+          if (packet?.ready) {
+            try {
+              const state = await packet.data;
+              if (packet === incoming) {
+                if (!state || !game.install) throw Error('Invalid room');
+                let slice = performance.now();
+                for (const _ of game.install(state)) {
+                  if (performance.now() - slice < 6) continue;
+                  await restore(0, packet.at, 'snapshot');
+                  if (packet !== incoming) break;
+                  slice = performance.now();
+                }
+                if (packet === incoming) {
+                  count = packet.at;
+                  incoming = undefined;
+                  await restore(count, total, 'snapshot');
+                }
+              }
+            } catch (error) {
+              if (packet === incoming) {
+                console.warn('Room snapshot unavailable, requesting contacts', error);
+                game.reset();
+                retryPages();
+              }
+            }
+          }
+          if (!complete && !count && !pending.size && !fallback) retryPages();
           let last = performance.now();
           while (!hosting() && owner && (pending.size || !complete)) {
             if (pending.size) {
@@ -213,7 +316,7 @@ export function sharedRoom(app, game) {
               await restore(count, total);
               last = performance.now();
             } else {
-              if (performance.now() - last > 500) break;
+              if (performance.now() - last > (fallback ? 1800 : 500)) break;
               await new Promise((resolve) => setTimeout(resolve, 20));
             }
           }

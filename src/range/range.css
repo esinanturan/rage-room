@@ -1,0 +1,96 @@
+.game.poligon canvas { width: 100%; height: 100%; }
+.game.poligon[data-state='running'] canvas { cursor: none; }
+.poligon #move-pad, .poligon:not([data-state='running']) .range-hud { display: none; }
+.range-hud {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: #fffbef;
+  font: bold 12px/1.25 system-ui, sans-serif;
+}
+.range-sight, .range-feedback, .range-peer {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+.range-sight {
+  z-index: 1;
+  width: 7px;
+  height: 7px;
+  border-radius: 100%;
+  background: #ff6325;
+  border: 1.5px solid white;
+  box-shadow: 0 0 2px 1px #000a;
+}
+.range-feedback {
+  margin-top: 42px;
+  text-shadow: 0 1px 4px #000;
+  font-size: 15px;
+  background: #0a1014ce;
+  padding: 3px 8px;
+  border-radius: 4px;
+}
+.range-feedback:empty { display: none; }
+.range-peer {
+  width: 14px;
+  height: 14px;
+  border: 2px solid;
+  border-radius: 100%;
+  box-shadow: 0 0 2px 1px #0009;
+}
+.range-board, .range-hint {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  background: #10171ce0;
+  border: 1px solid #ffffff24;
+  border-radius: 5px;
+  box-shadow: 0 3px 12px #0003;
+}
+.range-board {
+  top: max(14px, env(safe-area-inset-top));
+  display: flex;
+  padding: 8px 0;
+  text-transform: uppercase;
+  color: #acb6be;
+  font-size: 10px;
+  letter-spacing: 1.1px;
+}
+.range-board span { padding: 0 14px; }
+.range-board span + span { border-left: 1px solid #ffffff26; }
+.range-board b {
+  color: #fff;
+  vertical-align: middle;
+  margin-left: 7px;
+  font: 700 18px/1 ui-monospace, monospace;
+}
+.range-board span:last-child b { color: #ffa955; }
+.range-hint { bottom: 16px; padding: 9px 16px; }
+.range-touch { display: none; }
+@media (max-width: 800px) {
+  .range-hint { display: none; }
+  .range-board span { padding: 0 6px; }
+  .range-board { font-size: 9px; }
+  .range-board b { margin-left: 3px; font-size: 15px; }
+}
+@media (any-pointer: coarse) {
+  .range-hint { display: none; }
+  .range-touch { display: block; }
+  .range-touch button {
+    position: absolute;
+    pointer-events: auto;
+    touch-action: none;
+    width: 68px;
+    height: 68px;
+    bottom: 65px;
+    border: 1px solid #fff9;
+    border-radius: 50%;
+    background: #142028bf;
+  }
+  .range-touch #range-aim { left: 20px; }
+  .range-touch #range-fire { right: 18px; width: 86px; height: 86px; background: #c54f16be; }
+  .range-touch #range-load { right: 112px; bottom: 50px; }
+}

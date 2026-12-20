@@ -55,7 +55,7 @@ export function createFoyer(lobby, app) {
     // Commit the compositor layers behind the outgoing film, before the
     // level import can monopolise the main thread.
     const line = document.createElement('span');
-    line.textContent = 'Bad day? We’re putting the good china out.';
+    line.textContent = lobby.querySelector('#scene').value === 'range' ? 'Poligon · Shooting range' : 'Bad day? We’re putting the good china out.';
     const step = document.createElement('small');
     step.className = 'room-step';
     step.textContent = 'Opening room…';

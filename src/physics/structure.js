@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { bodyState, setBody, shapeNode, shapeLeaves, shapeHit } from './room-shapes.js';
 import R from '@dimforge/rapier3d-compat';
 import { createRng } from '../util/rng.js';
 import { createJoints } from './joints.js';
@@ -294,6 +295,7 @@ export function createStructure(scene, room, chips, audio, camera) {
   const joints = createJoints(byId);
   const liquids = parts.some((p) => p?.apartment) ? createLiquids(scene, room, audio) : null;
   const motion = createMobility(room, chips, audio, clinks),
+    trees = new Map(),
     splits = new Set(),
     bores = new Map(),
     active = [];
@@ -757,6 +759,7 @@ export function createStructure(scene, room, chips, audio, camera) {
   function replaceStock(p, geometry, weight = p.weight, pierced = false) {
     const old = bores.get(p);
     bores.set(p, {
+      nodes: old?.nodes ?? [],
       original: old?.original ?? p.mesh.geometry,
       initial: old?.initial ?? p.weight,
       geometry,
@@ -786,6 +789,7 @@ export function createStructure(scene, room, chips, audio, camera) {
     weigh(chips.world.getRigidBody(core.handle), core.weight);
     weigh(chips.world.getRigidBody(p.handle), remaining);
     replaceStock(p, stock, remaining, true);
+    if (room.shared) bores.get(p).nodes.push({ ...shapeNode(p, hit, 'bore'), remaining });
     extra++;
     kick(core, hit, rng, false, null, plug.userData.plug);
     room.refresh();
@@ -816,8 +820,13 @@ export function createStructure(scene, room, chips, audio, camera) {
     const secondary = !precise && g.userData.children;
     let chunks =
       oak || bowl ? p.cuts : secondary || (intact ? (hit.deviceCuts?.get(p) ?? hit.masonryCuts) : null);
+    let recipe = hit;
+    let shape = secondary ? 'children' : 'stock';
+    if (hit.deviceCuts?.has(p) && chunks !== p.cuts) shape = chunks?.[0]?.userData.footprint || hit.film ? 'screen' : 'live';
     if (intact && glazed(p)) {
-      chunks = paneFragments(p, p.study ? hit : (cracks.get(p)?.hit ?? hit), limit);
+      shape = 'pane';
+      recipe = p.study ? hit : (cracks.get(p)?.hit ?? hit);
+      chunks = paneFragments(p, recipe, limit);
       if (cracks.has(p)) eraseCrack(p);
     }
     const tile = intact && p.role === 'tile' && p.kind === 'ceramic';
@@ -828,16 +837,26 @@ export function createStructure(scene, room, chips, audio, camera) {
       (hit.masonryRadius !== undefined || (p.partition && (hit.tool === 'drill' || hit.tool === 'mallet')));
     const count = source === p && !p.bored ? cutCount(p) : 0;
     const prepared = count >= 2 && count <= limit;
-    if (tile && !precise) chunks = paneFragments(p, hit, limit);
+    if (tile && !precise) {
+      shape = 'pane';
+      chunks = paneFragments(p, hit, limit);
+    }
     else if (!chunks?.length) {
       // Prepared cells are a complete alternative, never mixed with a live
       // cut. A saw must follow this stroke, not the original baked fracture.
       const live = precise || board || furnitureBoard(p) || (hit.tool === 'mallet' && p.kind === 'wood');
       if (prepared && (masonry || !live)) chunks = p.cuts;
       else {
+        shape = 'live';
         chunks = fracturePiece(source, hit, limit);
-        if (!chunks.length && tile) chunks = paneFragments(p, hit, limit);
-        if (!chunks.length && prepared && (!floor || precise)) chunks = p.cuts;
+        if (!chunks.length && tile) {
+          shape = 'pane';
+          chunks = paneFragments(p, hit, limit);
+        }
+        if (!chunks.length && prepared && (!floor || precise)) {
+          shape = 'stock';
+          chunks = p.cuts;
+        }
       }
     }
     if (!chunks?.length) return 0;
@@ -852,6 +871,10 @@ export function createStructure(scene, room, chips, audio, camera) {
     if (floor && !precise) {
       if (chunks.length < 3) return 0;
       pryBoard(chunks, p.axis, hit.timber);
+    }
+    if (room.shared) {
+      if (!trees.has(p)) trees.set(p, []);
+      trees.get(p).push(shapeNode(source, recipe, shape, limit, chunks.length, slot, floor && !precise));
     }
     const bondedTile = precise && p.role === 'tile' && !source.loose;
     if (source.loose) {
@@ -937,7 +960,7 @@ export function createStructure(scene, room, chips, audio, camera) {
     lever = new T.Vector3(),
     com = new T.Vector3(),
     spin = new T.Vector3();
-  function kick(p, hit, rng, direct, inherited, plug) {
+  function activate(p) {
     const b = chips.world.getRigidBody(p.handle);
     if (!p.loose) {
       if (!b.isDynamic()) b.setBodyType(R.RigidBodyType.Dynamic, true);
@@ -954,6 +977,10 @@ export function createStructure(scene, room, chips, audio, camera) {
       active.push(p);
       fallen.push(p.mesh);
     }
+    return b;
+  }
+  function kick(p, hit, rng, direct, inherited, plug) {
+    const b = activate(p);
     clinks.arm(b, p);
     b.worldCom(com);
     if (inherited) {
@@ -1530,7 +1557,10 @@ export function createStructure(scene, room, chips, audio, camera) {
     let dent;
     if (fibreImpact && !release.size) {
       dent = gouge(p, hit);
-      if (dent) replaceStock(p, dent);
+      if (dent) {
+        replaceStock(p, dent);
+        if (room.shared) bores.get(p).nodes.push({ ...shapeNode(p, hit, 'dent'), stage: hit.stage });
+      }
       hit.effect = heavy ? 'Wood crushed' : hit.stage === 1 ? 'Surface chipped' : 'Fibers split';
       hit.reach = (p.profile === 'chair' ? 0.113 : 0.16) + (hit.stage - 1) * 0.025;
     }
@@ -1879,6 +1909,7 @@ export function createStructure(scene, room, chips, audio, camera) {
   function restore(state) {
     fixedShadows = -1;
     chips.restore(state.chips);
+    trees.clear();
     room.cutCache?.clear();
     clinks.restore(state.clinks);
     glazing = state.glazing;
@@ -1948,6 +1979,92 @@ export function createStructure(scene, room, chips, audio, camera) {
     room.refresh();
     draw();
   }
+  // No impulses, intermediate fracture bodies, contact simulation or old
+  // particles on join. The final slots are the ones used by future picks.
+  function captureRoom() {
+    const entry = landing?.snapshot();
+    if (entry) entry.wear = Array.from(entry.wear, ([p, w]) => [p.index, w]);
+    return {
+      extra, glazing, entry,
+      motion: motion.captureRoom(), mechanisms: mechanisms.captureRoom(),
+      cracks: Array.from(cracks, ([p, c]) => [p.index, shapeNode(p, c.hit)]),
+      splits: Array.from(splits, p => [p.index, p.loose, trees.get(p) ?? [],
+        p.shards.map(q => [q.weight, q.rail?.index])]),
+      bodies: active.map(p => [p.index, p.mesh.userData.shard, bodyState(chips.world.getRigidBody(p.handle))]),
+      stock: Array.from(bores, ([p, b]) => [p.index, b.nodes]),
+    };
+  }
+  function* installRoom(state) {
+    const cores = new Map();
+    for (const [index, nodes] of state.stock) {
+      const p = parts[index];
+      for (const node of nodes) {
+        const h = shapeHit(node);
+        if (node.type === 'dent') replaceStock(p, gouge(p, h));
+        else {
+          const [stock, plug] = fracturePiece(p, h, 2);
+          const core = shard(p, p.mesh, plug, -1);
+          core.boreCore = true;
+          if (!cores.has(p)) cores.set(p, []);
+          cores.get(p).push(core);
+          core.weight = p.weight - node.remaining;
+          weigh(chips.world.getRigidBody(core.handle), core.weight);
+          weigh(chips.world.getRigidBody(p.handle), node.remaining);
+          replaceStock(p, stock, node.remaining, true);
+        }
+        yield;
+      }
+    }
+    for (const [index, loose, nodes, sizes] of state.splits) {
+      const p = parts[index];
+      if (!p || p.shards || !Number.isInteger(index) || nodes.length > 2048) throw Error('Invalid room part');
+      const cells = shapeLeaves(p, nodes, room.devices);
+      if (cells.length !== sizes.length) throw Error('Missing room shape');
+      chips.world.getRigidBody(p.handle).setEnabled(false);
+      p.mesh.visible = false;
+      p.loose = loose;
+      p.shards = [];
+      splits.add(p);
+      if (p.role === 'tile' && nodes.length) beds.expose(p, shapeHit(nodes[0]));
+      for (const [i, cell] of cells.entries()) {
+        const [weight, rail] = sizes[i];
+        if (!Number.isFinite(weight) || weight < 0) throw Error('Invalid shard weight');
+        const leaf = shard(p, p.mesh, cell, i);
+        leaf.weight = weight;
+        leaf.rail = parts[rail];
+        leaf.fit = p.mesh.matrix.clone();
+        leaf.loose = false;
+        p.shards.push(leaf);
+        weigh(chips.world.getRigidBody(leaf.handle), weight);
+      }
+      room.cutCache?.split(p.index, glazed(p) && cells);
+      yield;
+    }
+    for (const [index, slot, pose] of state.bodies) {
+      const p = parts[index];
+      const leaf = slot === -1 ? cores.get(p)?.shift() : slot == null ? p : p.shards?.[slot];
+      if (!leaf || leaf.loose || leaf.shards || leaf.handle === undefined) throw Error('Invalid loose body');
+      setBody(activate(leaf), pose);
+      yield;
+    }
+    for (const [index, node] of state.cracks) {
+      const p = parts[index], hit = shapeHit(node), mesh = paneCracks(p, hit);
+      scene.add(mesh);
+      cracks.set(p, { hit, mesh });
+    }
+    extra = state.extra;
+    glazing = state.glazing;
+    fixedShadows = -1;
+    motion.installRoom(state.motion);
+    mechanisms.installRoom(state.mechanisms);
+    if (state.entry) {
+      state.entry.wear = new Map(state.entry.wear.map(([i, w]) => [parts[i], w]));
+      landing.restore(state.entry, true);
+    }
+    room.textiles?.drapes.lostSupport(new Set([...active, ...splits]));
+    room.refresh();
+    draw();
+  }
   function metrics() {
     const moves = [];
     let minY = Infinity,
@@ -1971,6 +2088,7 @@ export function createStructure(scene, room, chips, audio, camera) {
     };
   }
   return {
+    captureRoom, installRoom,
     snapshot,
     restore,
     strike,

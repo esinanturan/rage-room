@@ -307,7 +307,7 @@ export function createDevices(parts) {
     }
     if (item.study) {
       if (hit.displayPressure) item.pressure.push(hit.localPoint);
-      if (hit.film && hit.deviceCuts?.has(item.source)) item.hole = hit.localPoint;
+      if (hit.film && (hit.perforated || hit.deviceCuts?.has(item.source))) item.hole = hit.localPoint;
       mounts.mark(hit, now);
       if (chips && now !== undefined) ejectDevice(chips.world, item, hit);
       if (hit.tool !== 'saw') details.mark(item, parts[hit.piece], hit, now);
@@ -342,6 +342,8 @@ export function createDevices(parts) {
     mark,
     clear,
     tick,
+    restoreKeys: h => devices.get(h.id)?.keys?.contact(h),
+    frame: p => devices.get(p.id)?.panel?.frame,
     snapshot: mounts.snapshot,
     restore: mounts.restore,
     bind(value) {

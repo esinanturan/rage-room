@@ -132,5 +132,20 @@ export function sharedContacts(room, camera, regions, { strike, paint, door }) {
     if (motor) advanceContact(gesture, hit, a.tool);
     strike(hit, { eye, motor, tool: a.tool, variant: a.variant, id, ordinal, replay });
   }
-  return { resolve, apply, clear: () => gestures.clear() };
+  function motors() {
+    const data = [];
+    for (const [id, g] of gestures) if (g.last) {
+      const { piece, shard, localPoint, localNormal } = g.last;
+      data.push([id, g.pass, g.tool, g.pressure, g.threshold, piece, shard, localPoint.toArray(), localNormal.toArray()]);
+    }
+    return data;
+  }
+  function resume(data) {
+    for (const [id, pass, tool, pressure, threshold, piece, shard, p, n] of data) {
+      if (!vector(p, 3) || !vector(n, 3) || !['saw', 'drill'].includes(tool)) throw Error('Invalid motor');
+      gestures.set(id, { pass, tool, pressure, threshold, last: { piece, shard: shard ?? undefined,
+        localPoint: new T.Vector3().fromArray(p), localNormal: new T.Vector3().fromArray(n) } });
+    }
+  }
+  return { resolve, apply, motors, resume, clear: () => gestures.clear() };
 }

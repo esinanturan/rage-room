@@ -51,3 +51,6 @@
 *.pem
 .DS_Store
 !/scripts/textures.py
+
+!/src/range/
+!/src/range/*.css

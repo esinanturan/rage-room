@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { captureDamage, installDamage } from './room-damage.js';
 import { sharedRoom } from './shared-room.js';
 import { sharedContacts, cameraPose } from './shared-contacts.js';
 import { createCrew, showRoster } from './crew.js';
@@ -126,6 +127,7 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
   await buildStep('Starting physics…');
   const chips = await debris(scene, room.box, room.rear, room.optics, room.windows);
   await buildStep('Preparing destructible objects…');
+  room.shared = !!app;
   const structure = createStructure(scene, room, chips, audio, camera),
     drapes = room.textiles?.drapes;
   await yieldToBrowser();
@@ -1118,6 +1120,7 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
     };
   } else render(Infinity);
   if (app) {
+    const paint = [];
     const contacts = sharedContacts(room, camera, regions, {
       strike,
       door(open, replay) {
@@ -1131,7 +1134,10 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
           summaries?.push({ piece: hit.piece, tool: 'spray', order: hits.length + strokes, samples: path.length });
           strokes++;
         }
-        for (const stamp of path) marks.spray.raster(stamp, walls, hits.length);
+        for (const stamp of path) {
+          if (app.me.role === 'OWNER') paint.push([hits.length, stamp]);
+          marks.spray.raster(stamp, walls, hits.length);
+        }
         update();
       },
     });
@@ -1139,9 +1145,22 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
     el('#undo').hidden = true;
     el('#clear').textContent = 'Restart room';
     shared = joining ?? sharedRoom(app);
-    let lastBreak = structure.count, restored = 0;
+    let lastBreak = structure.count, restored = 0, snapshotAt = 0;
     await shared.attach({
       resolve: contacts.resolve,
+      capture() {
+        return { physics: structure.captureRoom(), surfaces: captureDamage(hits, paint),
+          stages: [...stages], motors: contacts.motors(), strokes };
+      },
+      *install(state) {
+        yield* structure.installRoom(state.physics);
+        yield* installDamage(state.surfaces, room, marks, walls, hits);
+        for (const [key, value] of state.stages) stages.set(key, value);
+        contacts.resume(state.motors);
+        strokes = state.strokes;
+        room.setLight(structure.lightLevel);
+        renderer.shadowMap.needsUpdate = dirty = true;
+      },
       apply(entry, ordinal, replay) {
         contacts.apply(entry, ordinal, replay);
         if (!replay && entry.id !== app.me.id) crew.hit(entry.id, entry.action);
@@ -1151,6 +1170,7 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
         meter.reset();
       },
       reset() {
+        paint.length = snapshotAt = 0;
         contacts.clear();
         crew.members([]);
         resetRoom();
@@ -1168,8 +1188,15 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
         el('#clear').disabled = !owner;
         el('#clear').title = owner ? 'Restart for everyone' : 'Only the owner can restart';
       },
-    }, async (done, total) => {
+    }, async (done, total, kind) => {
       restored = done;
+      if (kind === 'snapshot') {
+        snapshotAt = done;
+        lastBreak = structure.count;
+        loadingStep('Restoring room snapshot…', total + ' actions covered', done ? 1 : undefined);
+        await yieldToBrowser();
+        return;
+      }
       loadingStep('Restoring shared room…', done + ' / ' + total + ' actions', done / total);
       await yieldToBrowser();
       // Space out new colliders without paying for a shadow pass, mirror
@@ -1189,7 +1216,7 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
       // Stop on a live action, a restart, or the wall-time limit.
       const start = performance.now();
       let slice = start;
-      for (let i = 0; i < 150 && (structure.awake || drapes?.awake || chips.awake); i++) {
+      for (let i = 0; !snapshotAt && i < 150 && (structure.awake || drapes?.awake || chips.awake); i++) {
         if (shared.count !== restored || !shared.synced || pause.recovering) break;
         structure.step(null, clock);
         drapes?.step(hand);
@@ -1202,6 +1229,8 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
           slice = performance.now();
         }
       }
+      if (snapshotAt) el('#cache-status').textContent +=
+        ' · Snapshot · ' + snapshotAt + ' actions · ' + structure.count + ' loose bodies';
       await buildStep('Preparing the shared view…');
       if (shared.count === restored && shared.synced && !pause.recovering) {
         if (!structure.awake && !chips.awake) mostRecent = clock - 7;

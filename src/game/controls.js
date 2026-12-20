@@ -94,7 +94,7 @@ export function controls({
   const locked = () => document.pointerLockElement === canvas;
   // A sandboxed frame can deny Pointer Lock. Once the player has clicked
   // to aim, use ordinary mouse moves and turn continuously near the edges.
-  let freeLook = false, steering = false;
+  let freeLook = false, steering = false, triedLock = false;
   const edge = new T.Vector2();
   function steerAxis(offset) {
     return Math.sign(offset) * clamp((Math.abs(offset) - 10) / 85, 0, 1);
@@ -392,7 +392,7 @@ export function controls({
     steering = false;
     clearEdge();
     if (keepMovement !== true) {
-      freeLook = false;
+      triedLock = freeLook = false;
       keys.clear();
     } else for (const code of keys) if (code.startsWith('Arrow')) keys.delete(code);
     cancelLock?.();
@@ -564,6 +564,7 @@ export function controls({
   // The click that starts mouse-look never swings in a shared room.
   function lockMouse() {
     if (cancelLock) return;
+    triedLock = true;
     function clear() {
       document.removeEventListener('pointerlockchange', settle);
       document.removeEventListener('pointerlockerror', settle);
@@ -650,6 +651,10 @@ export function controls({
     if (e.pointerId !== press?.id) return;
     const { dragged, held, acquire } = press;
     releasePress();
+    // Movement can enable fallback look before the first canvas gesture.
+    // Give the browser one direct request on release, once per focus.
+    if (embedded && freeLook && !steering && !triedLock && live() && e.pointerType === 'mouse' &&
+        e.button === 0 && !locked()) lockMouse();
     if (e.button !== 0 || held || !live() || (dragged && !(embedded && acquire))) return;
     if (acquire) {
       if (!locked()) lockMouse();

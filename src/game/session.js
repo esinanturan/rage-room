@@ -24,14 +24,20 @@ export async function launch(cache, entered) {
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.enabled = true;
   const startup = new AbortController();
-  // Fetch guest history alongside the apartment, never from the speculative
+  // Fetch guest state alongside the apartment, never from the speculative
   // lobby. There is no physics world to mutate until play attaches it.
-  const joining = entered.then(({ app }) =>
-    !startup.signal.aborted && app?.me.role === 'GUEST' ? sharedRoom(app) : null);
+  const joining = entered.then(({ app, range }) =>
+    !range && !startup.signal.aborted && app?.me.role === 'GUEST' ? sharedRoom(app) : null);
   try {
     loadingStep('Loading apartment engine…');
     const { loadApartment } = await readyWithin(import('./apartment.js'));
-    const { world, media } = await loadApartment(Object.keys(palette), renderer, startup.signal, cache, entered);
+    const loaded = await loadApartment(Object.keys(palette), renderer, startup.signal, cache, entered);
+    if (!loaded) {
+      renderer.resetState();
+      renderer.dispose();
+      return;
+    }
+    const { world, media } = loaded;
     const { audio, pause, app, transition } = await entered;
     await transition;
     const { title, layout, recipe, regions } = world;

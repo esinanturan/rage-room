@@ -253,7 +253,7 @@ function connectCourtyard(context, destination, buffer, opening) {
   };
 }
 
-export function createAudio(button) {
+export function createAudio(button, { preload = true } = {}) {
   const buffers = new Map();
   const voices = new Set();
   let enabled = button.getAttribute('aria-pressed') !== 'false';
@@ -411,7 +411,7 @@ export function createAudio(button) {
       contextFailed = false;
       showState();
       syncPlayback();
-      loadSounds();
+      if (preload) loadSounds();
     } else if (!paused && context.state !== 'running') resume();
     else if (!paused) radio.setActive(true);
   }
@@ -956,6 +956,7 @@ export function createAudio(button) {
   });
 
   return {
+    get effects() { return audible() ? { context, destination: output.master } : null; },
     unlock,
     entry,
     radio,
