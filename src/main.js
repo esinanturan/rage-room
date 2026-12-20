@@ -18,7 +18,12 @@ const quality = document.querySelector('#quality');
 setupQuality(document.querySelectorAll('#quality, #menu-quality'));
 
 if (location.hash) history.replaceState(history.state, '', location.pathname + location.search);
-document.querySelector('#how-to').onclick = () => help.showModal();
+document.querySelector('#how-to').onclick = () => {
+  const range = scene.value === 'range';
+  document.querySelector('#poligon-help').hidden = !range;
+  document.querySelector('#apartment-help').hidden = range;
+  help.showModal();
+};
 help.querySelector('.close').onclick = () => help.close();
 help.addEventListener('click', (event) => {
   if (event.target !== help) return;

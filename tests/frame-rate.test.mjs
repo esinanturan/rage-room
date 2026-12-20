@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { frameRate, motionShadows, poseBudget, poseDue, repeatPose, sawCadence } from '../src/game/frame-rate.js';
+import { catchUpCarry, frameRate, motionShadows, poseBudget, poseDue, repeatPose, sawCadence } from '../src/game/frame-rate.js';
 import { qualityMode, presets } from '../src/game/quality.js';
 
 test('new and storage-blocked players start on Auto while saved choices survive', () => {
@@ -195,4 +195,11 @@ test('manual selection locks the preset, and returning to Auto starts a fresh sa
   meter.reset();
   run(1, 50);
   assert.equal(meter.current.label, 'Medium');
+});
+
+test('costly multiplayer physics limits catch-up with one tick of debt and no loss of phase', () => {
+  assert.equal(catchUpCarry(4 / 60, 2, 4), null);
+  assert.equal(catchUpCarry(1 / 60, 1, 6), 1 / 60);
+  assert.ok(Math.abs(catchUpCarry(5 / 60 + 0.006, 1, 22) - (1 / 60 + 0.006)) < 1e-9);
+  assert.ok(Math.abs(catchUpCarry(3 / 60 - 0.00001, 2, 10) - (1 / 60 - 0.00001)) < 1e-9);
 });

@@ -16,12 +16,6 @@ export function score([x, y]) {
   return { lane: -1, points: 0 };
 }
 
-export function playerColor(id) {
-  let hue = 0;
-  for (const c of id) hue = (hue * 31 + c.charCodeAt(0)) % 360;
-  return 'hsl(' + hue + ',75%,51%)';
-}
-
 const validId = (id) => typeof id === 'string' && id.length > 0 && id.length <= 128;
 
 // Guests only supply aim rays. Authoritative totals and the latest holes

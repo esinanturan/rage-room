@@ -1,10 +1,10 @@
 import * as T from 'three';
 import { setupFrameRate } from '../game/frame-rate.js';
 import { lockPointer } from '../game/pause.js';
-import { showRoster } from '../game/crew.js';
+import { showRoster, suitColor } from '../game/roster.js';
 import { buildHall, surface } from './hall.js';
 import { equipment } from './equipment.js';
-import { rangeMatch, eye, height, magazine, playerColor } from './match.js';
+import { rangeMatch, eye, height, magazine } from './match.js';
 import './range.css';
 
 const clamp = T.MathUtils.clamp;
@@ -219,7 +219,7 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
       if (!peers.has(id)) {
         const dot = document.createElement('i');
         dot.className = 'range-peer';
-        dot.style.color = playerColor(id);
+        dot.style.color = suitColor(id);
         hud.append(dot);
         peers.set(id, { dot, position: new T.Vector3() });
       }

@@ -131,6 +131,7 @@
             >
           </p>
         </div>
+        <p id="simulation-status" class="pause-credits" hidden></p>
         <p id="cache-status" class="pause-credits" hidden></p>
         <p class="pause-credits">Music: MiniMax Music 3 and Suno v6.</p>
       </dialog>
@@ -204,42 +205,55 @@
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" /></svg>
           </button>
         </div>
-        <dl class="keys">
-          <dt>Move</dt>
-          <dd>W A S D</dd>
-          <dt>Run</dt>
-          <dd>Hold Shift</dd>
-          <dt>Jump</dt>
-          <dd>Space</dd>
-          <dt>Look</dt>
-          <dd id="look-help">Mouse or arrow keys</dd>
-          <dt>Tools</dt>
-          <dd>Hold Q or press 1–6</dd>
-          <dt>Use tool</dt>
-          <dd>Click or Enter</dd>
-          <dt>Color and cap</dt>
-          <dd>Hold E with the can</dd>
-          <dt>Next track</dt>
-          <dd>R</dd>
-          <dt>Open or close front door</dt>
-          <dd>E with another tool</dd>
-          <dt>Pull fabric</dt>
-          <dd>Hold E with another tool</dd>
-          <dt>Pause</dt>
-          <dd>Esc</dd>
-          <dt data-fullscreen hidden>Fullscreen (optional)</dt>
-          <dd data-fullscreen hidden>F while playing</dd>
-        </dl>
-        <p>
-          Hold Q, move the mouse toward a tool and release Q. Hold click to cut, drill or spray.
-          With the can, hold E. Move a little for a cap or farther for a color, then release E.
-          Hold still for drips. <span id="undo-help">Pause to undo up to 16 actions.</span>
-        </p>
-        <p>The spray can switches the radio to West Coast hip-hop. Put it away to resume your drill track.</p>
-        <p>
-          On a touchscreen, use the left stick to move. Tap the tool icon to switch or the
-          swatch to choose paint. Tap to hit or hold to use a continuous tool.
-        </p>
+        <div id="poligon-help" hidden>
+          <dl class="keys">
+            <dt>Aim</dt><dd>Mouse, arrow keys or W A S D</dd>
+            <dt>Zoom</dt><dd>Hold Shift or the right mouse button</dd>
+            <dt>Fire</dt><dd>Click or press Enter</dd>
+            <dt>Reload</dt><dd>R</dd>
+            <dt>Scores</dt><dd>Esc</dd>
+          </dl>
+          <p>Each ring adds one point toward the centre. A bullseye scores ten.
+            On a touchscreen, drag to aim and use the Fire and Reload buttons.</p>
+        </div>
+        <div id="apartment-help">
+          <dl class="keys">
+            <dt>Move</dt>
+            <dd>W A S D</dd>
+            <dt>Run</dt>
+            <dd>Hold Shift</dd>
+            <dt>Jump</dt>
+            <dd>Space</dd>
+            <dt>Look</dt>
+            <dd id="look-help">Mouse or arrow keys</dd>
+            <dt>Tools</dt>
+            <dd>Hold Q or press 1–6</dd>
+            <dt>Use tool</dt>
+            <dd>Click or Enter</dd>
+            <dt>Color and cap</dt>
+            <dd>Hold E with the can</dd>
+            <dt>Next track</dt>
+            <dd>R</dd>
+            <dt>Open or close front door</dt>
+            <dd>E with another tool</dd>
+            <dt>Pull fabric</dt>
+            <dd>Hold E with another tool</dd>
+            <dt>Pause</dt>
+            <dd>Esc</dd>
+            <dt data-fullscreen hidden>Fullscreen (optional)</dt>
+            <dd data-fullscreen hidden>F while playing</dd>
+          </dl>
+          <p>
+            Hold Q, move the mouse toward a tool and release Q. Hold click to cut, drill or spray.
+            With the can, hold E. Move a little for a cap or farther for a color, then release E.
+            Hold still for drips. <span id="undo-help">Pause to undo up to 16 actions.</span>
+          </p>
+          <p>The spray can switches the radio to West Coast hip-hop. Put it away to resume your drill track.</p>
+          <p>
+            On a touchscreen, use the left stick to move. Tap the tool icon to switch or the
+            swatch to choose paint. Tap to hit or hold to use a continuous tool.
+          </p>
+        </div>
         <p>
           <a href="./assets/licenses.txt" target="_blank" rel="noopener noreferrer"
             >Audio credits and software licenses</a

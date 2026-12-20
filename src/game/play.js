@@ -23,7 +23,7 @@ import { advanceContact } from '../physics/tool-contact.js';
 import { buildRoom } from './room.js';
 import { contactLighting } from '../render/contact.js';
 import { preset } from './quality.js';
-import { motionShadows, poseBudget, repeatPose, sawCadence, setupFrameRate } from './frame-rate.js';
+import { catchUpCarry, motionShadows, poseBudget, repeatPose, sawCadence, setupFrameRate } from './frame-rate.js';
 import { apartmentSight } from '../render/sight.js';
 import { wetFilm } from '../materials/wet.js';
 import { crackMaterial } from '../physics/panes.js';
@@ -289,6 +289,7 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
     aimPoint = undefined;
     history.clear();
     hits.length = pushes = 0;
+    slowTicks = peakStep = 0;
     contact.releaseBurst();
     restore(empty);
     meter.restart();
@@ -755,7 +756,7 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
     running,
   );
   let previousDraw = null;
-  let lastFast = -Infinity;
+  let lastFast = -Infinity, slowTicks = 0, peakStep = 0;
   let hadMist = false;
   let movingShadow = false;
   const shadowDue = motionShadows();
@@ -883,6 +884,8 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
       const spread = equipment && destroying() && !current && !drapes?.held &&
         (!held || (tool === 'saw' && held.elapsed + dt < 0));
       const steps = poseBudget(carry, at - lastFast, spread);
+      const timed = app && steps && (advance || fabric);
+      const start = timed ? performance.now() : 0;
       for (let step = 0; step < steps; step++) {
         if (advance && structure.step(mode === 'walk' ? input : null, clock)) movingShadow = true;
         // Pulling a sheet wakes its fabric, not the entire rigid-body world.
@@ -890,6 +893,18 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
         if (advance || fabric) drapes?.step(hand);
         carry -= 1 / 60;
         clock += 1 / 60;
+        if (timed) {
+          const elapsed = performance.now() - start;
+          peakStep = Math.max(peakStep, elapsed);
+          if (step + 1 < steps) {
+            const remaining = catchUpCarry(carry, step + 1, elapsed);
+            if (remaining !== null) {
+              carry = remaining;
+              slowTicks++;
+              break;
+            }
+          }
+        }
       }
       if (before !== structure.count) {
         renderer.shadowMap.needsUpdate = true;
@@ -974,6 +989,12 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
       dirty = true;
       wake();
     } else if (!frozen) {
+      if (shared && state === 'paused') {
+        const stats = el('#simulation-status');
+        stats.textContent = shared.count + ' actions · Peak physics per frame ' +
+          peakStep.toFixed(1) + ' ms · Catch-up limited on ' + slowTicks + ' frames';
+        stats.hidden = false;
+      }
       frozen = performance.now();
       cancelAnimationFrame(raf);
       raf = 0;

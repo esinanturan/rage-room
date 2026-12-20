@@ -39,6 +39,15 @@ export function poseBudget(carry, sinceFast, canSpread) {
   return canSpread && sinceFast < 50 && due === 2 ? 1 : due;
 }
 
+// A long frame can owe six physics ticks. Stop catch-up if another tick
+// at the current cost would consume the time reserved for input and draw.
+// Carry one outstanding tick and the fractional remainder into the next frame.
+export function catchUpCarry(carry, completed, elapsedMs) {
+  if (elapsedMs * (1 + 1 / completed) <= 10) return null;
+  const owed = Math.floor((carry + 0.0001) * 60);
+  return carry - Math.max(0, owed - 1) / 60;
+}
+
 // The sun cache covers the union of the previous and current silhouettes.
 // Defer at most one moving-shadow pass, never a fracture or the final pose.
 export function motionShadows() {
