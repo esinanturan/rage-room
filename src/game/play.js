@@ -140,10 +140,6 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
   await buildStep('Setting up the view…');
   const sight = equipment ? apartmentSight(room.parts, data.room.studio.model, room.scenery) : null;
   const timings = app && frameProfile();
-  if (app) {
-    chips.world.profilerEnabled = true;
-    chips.profile = timings.sample;
-  }
   const crew = app && createCrew(scene, camera, data.room.studio?.view);
   let shared, pass = 0;
   const readPose = () => cameraPose(camera);
@@ -1009,11 +1005,6 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
           peakStep.toFixed(1) + ' ms · Catch-up limited on ' + slowTicks + ' frames';
         const profile = timings.summary();
         if (profile) stats.textContent += ' · ' + profile;
-        const roles = {};
-        for (const [,, role] of structure.metrics().moves) roles[role] = (roles[role] || 0) + 1;
-        stats.textContent += ' · Loose ' + structure.count + '/' + structure.free + ' chips ' + chips.awake +
-          ' ' + JSON.stringify(roles) + ' mesh ' + room.parts.reduce((n,p) =>
-            n + (p?.onRemesh ? p.mesh.geometry.index?.count || 0 : 0), 0) / 3;
         const awake = drapes?.metrics().filter(s => s.awake).map(s => s.role);
         if (awake?.length) stats.textContent += ' · Active fabric ' + awake.join(', ');
         stats.hidden = false;

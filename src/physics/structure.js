@@ -14,6 +14,7 @@ import { brittleRelease } from './brittle.js';
 import { masonryRelease } from './masonry.js';
 import { createLanding } from '../game/landing.js';
 import { createBeds, pryBoard } from './floor.js';
+import { collisionIndices } from './plaster.js';
 import { createClinks, earPan } from './clinks.js';
 import { createLiquids } from './liquids.js';
 export { stageKey } from './joints.js';
@@ -288,6 +289,13 @@ function floorContacts(parts, byId) {
   return contacts;
 }
 
+// debris() supplies a solid walking slab at y = 0. Mounted oak and screed
+// behind it remain pickable meshes, but cannot be a second contact surface.
+function underSlab(p, box) {
+  return p.apartment && (p.role === 'screed' || (p.role === 'tile' && p.kind === 'wood')) &&
+    box.max.y <= 1e-6;
+}
+
 export function createStructure(scene, room, chips, audio, camera) {
   const { parts, byId, fallen } = room;
   const clinks = createClinks(audio, camera, room.box),
@@ -334,7 +342,8 @@ export function createStructure(scene, room, chips, audio, camera) {
     foot.rotation = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), foot.angle);
   let extra = 0,
     glazing = 0;
-  const matrix = new T.Matrix4(),
+  const identity = new T.Matrix4(),
+    matrix = new T.Matrix4(),
     q = new T.Quaternion(),
     point = new T.Vector3();
   const beds = createBeds(scene, room.box);
@@ -516,8 +525,9 @@ export function createStructure(scene, room, chips, audio, camera) {
       if (p.weight !== kg) weigh(body, p.weight);
     }
     p.handle = body.handle;
-    if (p.study && ['wall', 'roof', 'screed', 'grout'].includes(p.role))
-      p.onRemesh = (g) => {
+    if (underSlab(p, p.box)) body.collider(0).setEnabled(false);
+    else if (p.study && ['wall', 'roof', 'screed', 'grout'].includes(p.role))
+      p.onRemesh = (g, thin) => {
         // Use the baked rest-frame coordinates. Undo swaps the Rapier world,
         // so resolve the live collider by handle, not by a captured body.
         const collider = chips.world.getRigidBody(p.handle).collider(0);
@@ -525,7 +535,7 @@ export function createStructure(scene, room, chips, audio, camera) {
           collider.setEnabled(false);
           return;
         }
-        const shape = new R.TriMesh(g.attributes.position.array, g.index.array);
+        const shape = new R.TriMesh(g.attributes.position.array, collisionIndices(g, thin));
         collider.setShape(shape);
         collider.setTranslationWrtParent({ x: -c.x, y: -c.y, z: -c.z });
       };
@@ -714,6 +724,7 @@ export function createStructure(scene, room, chips, audio, camera) {
     // Some coplanar clouds cook as a two-sided hull with zero volume.
     // They still need positive inertia before the impulse and mass split.
     if (!collider.mass()) collider.setShape(cellBox(size).shape);
+    if (underSlab(p, geometry.boundingBox) && source.matrix.equals(identity)) collider.setEnabled(false);
     const material = p.glazing ?? p.mesh.material;
     const mesh = new T.Mesh(geometry, material.forFragment?.(size) ?? material);
     if (p.apartment && !mesh.material.transparent) mesh.renderOrder = -1;
@@ -963,6 +974,7 @@ export function createStructure(scene, room, chips, audio, camera) {
   function activate(p) {
     const b = chips.world.getRigidBody(p.handle);
     if (!p.loose) {
+      if (p.role === 'tile' || p.role === 'screed') b.collider(0).setEnabled(true);
       if (!b.isDynamic()) b.setBodyType(R.RigidBodyType.Dynamic, true);
       b.enableCcd(true);
       const material = p.apartment ? stock(p) : null;

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
 import * as T from 'three';
 import { masonryContact, masonryRelease } from '../src/physics/masonry.js';
-import { createPlaster } from '../src/physics/plaster.js';
+import { collisionIndices, createPlaster } from '../src/physics/plaster.js';
 import { createBeds, chipMortar, resetMortar } from '../src/physics/floor.js';
 
 function part(index, role, geometry, study = role) {
@@ -105,6 +105,32 @@ test('five tools open real holes in plaster, screed and grout; a kerf follows th
       if (tool === 'drill') assert.ok(aim(p, new T.Vector3(0, 0.042, 0), front));
       rewind(0);
       assert.ok(aim(p, center, front));
+    }
+  }
+});
+
+test('collision strips preserve cut depths and holes in both skins across separated saw cuts', () => {
+  const p = part(1, 'wall', new T.BoxGeometry(0.8, 0.8, 0.024));
+  const { strike } = game([p]);
+  for (const x of [-0.21, 0.17]) {
+    const point = new T.Vector3(x, 0, 0);
+    for (let i = 0; i < 6 && aim(p, point, front); i++) strike(p, point, front, 'saw');
+    assert.equal(aim(p, point, front), undefined);
+  }
+  const g = p.mesh.geometry, original = g.index.array.slice();
+  const indices = collisionIndices(g, 'z');
+  assert.deepEqual(g.index.array, original);
+  assert.ok(indices.length < original.length / 2, `${indices.length} of ${original.length} indices`);
+  const reduced = new T.BufferGeometry();
+  reduced.setAttribute('position', g.attributes.position);
+  reduced.setIndex(new T.BufferAttribute(indices, 1));
+  const proxy = { mesh: new T.Mesh(reduced) };
+  for (const side of [front, front.clone().negate()]) {
+    for (const x of [-0.28, -0.21, -0.197, -0.19, 0, 0.151, 0.17, 0.183, 0.23]) {
+      const point = new T.Vector3(x, 0.011, 0);
+      const surface = aim(p, point, side), contact = aim(proxy, point, side);
+      if (surface) assert.ok(contact && contact.point.distanceTo(surface.point) < 1e-7);
+      else assert.equal(contact, undefined);
     }
   }
 });

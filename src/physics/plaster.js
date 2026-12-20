@@ -381,6 +381,41 @@ function remesh(part, panel) {
   return g;
 }
 
+// The face grid spans the whole panel, including undamaged stretches
+// between distant cuts. Join only consecutive, complete, level quads in
+// one row. Keep the visual mesh, chipped rims and single triangles at the
+// edge of a hole exactly as remesh emitted them.
+export function collisionIndices(g, thin) {
+  const src = g.index.array, dst = new Uint32Array(src.length);
+  const code = g.attributes.wallFace.array, xyz = g.attributes.position.array;
+  const axis = axes.indexOf(thin);
+  let end = 0, right = -1;
+  for (let i = 0; i < src.length;) {
+    const p = src[i];
+    if (Math.abs(code[p]) !== axis + 1 || src[i + 3] !== p) {
+      right = -1;
+      dst[end++] = src[i++];
+      dst[end++] = src[i++];
+      dst[end++] = src[i++];
+      continue;
+    }
+    // Positive faces use p,q,c / p,c,r. Negative faces wind backwards.
+    const q = code[p] > 0 ? 1 : 2, c = 3 - q;
+    const depth = xyz[3 * p + axis];
+    const flat = xyz[3 * src[i + q] + axis] === depth &&
+      xyz[3 * src[i + c] + axis] === depth && xyz[3 * src[i + 3 + c] + axis] === depth;
+    if (flat && p === right) {
+      dst[end - 6 + q] = src[i + q];
+      dst[end - 6 + c] = dst[end - 3 + q] = src[i + c];
+    } else {
+      for (let j = 0; j < 6; j++) dst[end++] = src[i + j];
+    }
+    right = flat ? src[i + q] : -1;
+    i += 6;
+  }
+  return dst.subarray(0, end);
+}
+
 export function createPlaster(parts, marks) {
   const walls = parts.filter((p) => p?.apartment && (p.role === 'wall' || mineralLayer(p))),
     panels = new Map(),
@@ -463,7 +498,7 @@ export function createPlaster(parts, marks) {
       const panel = panels.get(p);
       if (p.mesh.geometry !== panel.original) p.mesh.geometry.dispose();
       p.mesh.geometry = remesh(p, panel);
-      if (panel.open) p.onRemesh?.(p.mesh.geometry);
+      if (panel.open) p.onRemesh?.(p.mesh.geometry, panel.thin);
     }
     dirty.clear();
   }

@@ -533,6 +533,31 @@ test('a pried pull leaves the runner usable, never rejoins a moving tray, and a 
   assert.ok(!pull.loose && !front.moved && !tray.moved);
 });
 
+test('the walking slab covers buried floor finishes only until they are lifted or released', async (t) => {
+  const p = part('architecture', 'tile', [1.2, 0.022, 0.18], [0, -0.011, 0]);
+  const bed = part('architecture', 'screed', [1.2, 0.065, 0.9], [0, -0.0545, 0], 'ceramic');
+  bed.study = 'screed';
+  bed.id = 2;
+  const step = part('architecture', 'tile', [1, 0.022, 0.2], [0, 0.1, 1]);
+  step.id = 3;
+  const { hit, world, body, advance } = await game(t, p, bed, step);
+  const enabled = q => body(q).collider(0).isEnabled();
+  assert.ok(!enabled(p) && !enabled(bed) && enabled(step));
+  assert.equal(bed.onRemesh, undefined);
+  const rest = world.snapshot();
+  hit(p, 'pry', 1);
+  assert.ok(p.shards.some(q => enabled(q) && body(q).isFixed()), 'raised lip can still collide');
+  world.restore(rest);
+  hit(p, 'saw', 5);
+  assert.ok(p.shards.some(q => !q.loose && !enabled(q)));
+  const loose = p.shards.filter(q => q.loose);
+  assert.ok(loose.length && loose.every(enabled));
+  advance(100);
+  assert.ok(loose.every(q => body(q).translation().y > 0));
+  world.restore(rest);
+  assert.ok(!enabled(p) && !enabled(bed));
+});
+
 test('a lever raises the floor before release, a bit keeps the surrounding board fixed, a mallet breaks a broad opening', async (t) => {
   const p = part('architecture', 'tile', [1.2, 0.021, 0.18], [0, -0.0105, 0]);
   const { hit, world, body } = await game(t, p),
