@@ -55,7 +55,9 @@ Medium and High switch from multisampling to a lighter edge filter while debris 
 
 On Free4Talk Pages the game chooses surface textures when you press **Play**. XLow and Low use maps up to 512 pixels wide or tall, Medium uses up to 768, and High and Ultra High keep the originals. Auto uses 512 when the browser reports 4 GB of memory or less and 768 otherwise. Changing graphics mid-round adjusts rendering immediately. Exit and press Play again to change texture detail.
 
-The download bar measures the apartment meshes and textures, including files read from cache. The time estimate covers the download only. The game starts compiling the apartment shaders during the transfer. Browsers with parallel shader compilation also prepare the reflection and camera passes in small offscreen batches. When the files arrive, the game builds the room, sets up physics, uploads textures and finishes any remaining shader work.
+The game saves the apartment layout, compressed meshes and selected textures in browser Cache Storage when available. On repeat visits it checks each file's versioned URL, reuses unchanged files and downloads missing ones. Pause to see the Play-to-ready time and how many files came from this cache. Clearing site data, switching browsers or closing a private session can mean a fresh download. Storage restrictions never prevent play.
+
+WebGL programs belong to a graphics context. On return visits the game uses the saved layout to start compiling shaders in the lobby and reuses the same context when you press Play. On first visits it starts compilation during the download. The browser and graphics driver control any reuse of compiled binaries between page loads. The game still sets up physics, uploads textures and renders the first frame on each launch.
 
 Rapier runs two 120 Hz steps per simulation tick on every preset. With 64 or more awake chips, continuous collision detection stops fast bodies at their first impact in each step. A rebound can continue on the next step. The usual three collision passes return as the pile settles.
 

@@ -22,8 +22,9 @@ export async function buildStep(text, detail) {
   });
 }
 
-export function roomDownloads(total, count, signal) {
+export function roomDownloads(total, count, signal, cache, sizes) {
   const start = performance.now();
+  let cached = 0, hits = 0;
   let loaded = 0, files = 0, last = start, retryUntil = 0, graphics = false;
   function update(delta, retry) {
     loaded += delta;
@@ -32,7 +33,7 @@ export function roomDownloads(total, count, signal) {
   }
   function show() {
     const now = performance.now(), seconds = (now - start) / 1000;
-    const rate = seconds > 0 ? loaded / seconds : 0;
+    const rate = seconds > 0 ? (loaded - cached) / seconds : 0;
     const fraction = files === count ? 1 : Math.min(loaded / total, 0.999);
     const mb = (bytes) => (bytes / 1e6).toFixed(1);
     let note = files + ' / ' + count + ' files';
@@ -41,7 +42,9 @@ export function roomDownloads(total, count, signal) {
     else if (seconds >= 3 && rate > 0 && loaded < total) {
       note = mb(rate) + ' MB/s · ~' + Math.ceil((total - loaded) / rate) + 's left';
     }
-    const title = graphics && files < count ? 'Downloading and preparing graphics' : 'Downloading apartment';
+    if (hits) note += ' · ' + mb(cached) + ' MB cached';
+    const action = hits && cached === loaded ? 'Restoring' : 'Downloading';
+    const title = action + (graphics && files < count ? ' and preparing graphics' : ' apartment');
     loadingStep(title + ' · ' + Math.floor(fraction * 100) + '%',
       mb(loaded) + ' / ' + mb(total) + ' MB · ' + note, fraction);
   }
@@ -52,13 +55,25 @@ export function roomDownloads(total, count, signal) {
       graphics = active;
     },
     async download(href, consume) {
-      const result = await roomAsset(href, consume, signal, update);
+      const result = await roomAsset(href, consume, signal, update, {
+        cache, size: sizes?.get(href),
+        hit(bytes) {
+          cached += bytes;
+          hits++;
+          update(bytes);
+        },
+      });
       files++;
       return result;
     },
     stop() {
       clearInterval(timer);
-      if (!signal.aborted) show();
+      if (signal.aborted) return;
+      show();
+      const summary = document.querySelector('#cache-status');
+      if (summary && hits) {
+        summary.textContent = hits + ' / ' + count + ' apartment files from cache · ' + (cached / 1e6).toFixed(1) + ' MB';
+      }
     },
   };
 }
@@ -106,7 +121,24 @@ export async function readyWithin(pending) {
 
 // Retry just the stalled or interrupted static GET once, including a body
 // that stops arriving after successful headers. Never replay a game action.
-export async function roomAsset(url, consume, batch, update) {
+export async function roomAsset(url, consume, batch, update, { cache, size, hit, enter } = {}) {
+  batch?.throwIfAborted();
+  if (cache?.has(url)) {
+    const blob = await cache.read(url);
+    batch?.throwIfAborted();
+    if (blob && (size == null || blob.size === size)) {
+      try {
+        const result = await consume(new Response(blob));
+        hit?.(blob.size);
+        return result;
+      } catch {
+        // A saved layout or compressed mesh failed to parse. Replace only it.
+      }
+    }
+    cache.discard(url);
+  }
+  // Lobby preparation is local only. Missing assets wait for Play.
+  if (enter) await enter;
   for (let attempt = 0; ; attempt++) {
     batch?.throwIfAborted();
     const controller = new AbortController();
@@ -114,22 +146,38 @@ export async function roomAsset(url, consume, batch, update) {
     const timer = idleTimer(15_000, () => controller.abort());
     let received = 0;
     try {
-      const response = await fetch(url, { signal, cache: attempt ? 'reload' : 'default' });
+      // When Cache Storage is blocked, allow reuse of the browser's own
+      // HTTP entry even after its freshness period. Dev URLs can change.
+      const versioned = /\/assets\/[\w-]+-[\w-]{8}\.(json|webp|bin)$/.test(url);
+      const mode = !cache && versioned ? 'force-cache' : 'default';
+      const response = await fetch(url, { signal, cache: attempt ? 'reload' : mode });
       if (!response.ok) {
         if (attempt || ![408, 502, 503, 504].includes(response.status))
           throw new Error(`Apartment asset: HTTP ${response.status}`);
         await response.body?.cancel();
       } else {
         timer.touch();
+        // Keep only compressed bytes, bounded by the existing worker pool.
+        const save = cache?.canSave(url) && response.status === 200 && !response.redirected;
+        // Textures already return a Blob. Only retain stream chunks for the
+        // layout and meshes, which are parsed or inflated during transfer.
+        const chunks = save && !url.endsWith('.webp') ? [] : null;
         const body = response.body.pipeThrough(new TransformStream({
           transform(chunk, output) {
             timer.touch();
             received += chunk.byteLength;
             update?.(chunk.byteLength);
+            chunks?.push(chunk);
             output.enqueue(chunk);
           },
         }));
-        return await consume(new Response(body, { headers: response.headers }));
+        const result = await consume(new Response(body, { headers: response.headers }));
+        if (size != null && received !== size) throw new TypeError('Incomplete apartment asset');
+        if (save && !signal.aborted) {
+          if (result instanceof Blob) await cache.save(url, result);
+          else if (chunks) await cache.save(url, new Blob(chunks));
+        }
+        return result;
       }
     } catch (error) {
       if (batch?.aborted || attempt || (!controller.signal.aborted && !(error instanceof TypeError))) throw error;

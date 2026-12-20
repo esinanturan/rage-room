@@ -49,7 +49,7 @@ export function apartmentImages(textures, url, normals = new Set()) {
     map.anisotropy = 4;
     if (split) depth.set(map, plane(RedFormat));
     textures.set(name, map);
-    entries.push({ map, href: url(name) });
+    entries.push({ map, name });
   }
   function bindNormal(material) {
     const z = depth.get(material.normalMap);
@@ -67,7 +67,7 @@ export function apartmentImages(textures, url, normals = new Set()) {
   // after the browser has evicted the response or the site has been updated.
   function load(download) {
     return visit(entries, 8, async (entry) => {
-      entry.blob = await download(entry.href, (response) => response.blob());
+      entry.blob = await download(url(entry.name), (response) => response.blob());
     });
   }
   function upload(renderer, signal, progress) {

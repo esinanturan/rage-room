@@ -259,10 +259,14 @@ function shapeBlade(g, part) {
   g.computeVertexNormals();
 }
 
-export async function loadApartment(colors, quality, renderer, lifetime) {
+export async function loadApartment(colors, renderer, lifetime, cache, entered) {
   loadingStep('Downloading apartment layout…');
   const { pieces: source, lower, upper, eye, look, fov, studies, compression, assetBytes } = await roomAsset(
-    url('flat.json'), (response) => response.json(),
+    url('flat.json'), async (response) => {
+      const data = await response.json();
+      if (!Array.isArray(data.pieces) || !data.assetBytes) throw new TypeError('Invalid apartment layout');
+      return data;
+    }, lifetime, null, { cache, enter: entered },
   );
   const textures = new Map(),
     normals = new Set(),
@@ -289,22 +293,6 @@ export async function loadApartment(colors, quality, renderer, lifetime) {
   }
   // The arm and tools use their own shader family, not the room's materials.
   for (const p of source) if (!p.shard && p.profile === 'instrument') normals.delete(p.relief);
-  const limit = textureSize(quality, navigator.deviceMemory);
-  function textureKey(name) {
-    const variant = limit + '/' + name;
-    return assetBytes[variant] ? variant : name;
-  }
-  const keys = [...files, ...Array.from(textures.keys(), textureKey)];
-  const images = apartmentImages(textures, (name) => url(textureKey(name)), normals);
-  const batch = new AbortController();
-  const total = keys.reduce((sum, key) => sum + assetBytes[key], 0);
-  const { download, stop, preparingGraphics } = roomDownloads(total, keys.length, batch.signal);
-  function readMesh(file, sealed) {
-    return download(url(file), (response) => {
-      if (sealed || !compression) return response.arrayBuffer();
-      return new Response(response.body.pipeThrough(new DecompressionStream(compression))).arrayBuffer();
-    });
-  }
   const layout = {
     box: [lower[1] / 100, upper[1] / 100, -upper[0] / 100, -lower[0] / 100, upper[2] / 100],
     camera: [eye[1] / 100, eye[2] / 100, -eye[0] / 100],
@@ -316,23 +304,51 @@ export async function loadApartment(colors, quality, renderer, lifetime) {
   };
   const rig = new T.Group();
   const light = apartmentLight(rig, layout.box);
-  let groups, mirror;
+  const batch = new AbortController();
+  let limit, groups, mirror;
+  function textureKey(name) {
+    const variant = limit + '/' + name;
+    return assetBytes[variant] ? variant : name;
+  }
+  const images = apartmentImages(textures, (name) => url(textureKey(name)), normals);
+  let warming, meter;
+  function warm() {
+    warming = warmApartment({
+      renderer, lifetime, signal: batch.signal, source, colors,
+      samples: preset(document.querySelector('#quality').value).samples,
+      material, rig, light, textures, normals,
+    }).finally(() => {
+      warming = null;
+      meter?.preparingGraphics(false);
+    });
+  }
+  // A saved layout describes all shader variants. Texture resolution is
+  // independent and remains selectable right up to the actual Play click.
+  const inLobby = !document.querySelector('#lobby').inert;
+  if (inLobby) warm();
+  await entered;
+  limit = textureSize(document.querySelector('#quality').value, navigator.deviceMemory);
+  cache?.prune(new Set(Object.values(urls)));
+  const keys = [...files, ...Array.from(textures.keys(), textureKey)];
+  const sizes = new Map(keys.map((key) => [url(key), assetBytes[key]]));
+  const total = keys.reduce((sum, key) => sum + assetBytes[key], 0);
+  meter = roomDownloads(total, keys.length, batch.signal, cache, sizes);
+  function readMesh(file, sealed) {
+    return meter.download(url(file), (response) => {
+      if (sealed || !compression) return response.arrayBuffer();
+      return new Response(response.body.pipeThrough(new DecompressionStream(compression))).arrayBuffer();
+    });
+  }
   try {
     const transfers = Promise.all([
       readPackedGeometry(source, readMesh, (p) => p.profile === 'exterior' && Object.hasOwn(radiance, p.role)),
-      images.fetch(download),
+      images.fetch(meter.download),
     ]);
-    preparingGraphics(true);
-    void warmApartment({
-      renderer, lifetime, signal: batch.signal, source, colors, samples: preset(quality).samples,
-      material, rig, light, textures, normals,
-    }).finally(() => preparingGraphics(false));
+    if (!inLobby) warm();
+    meter.preparingGraphics(!!warming);
     [groups] = await transfers;
-  } catch (error) {
-    batch.abort();
-    throw error;
   } finally {
-    stop();
+    meter.stop();
     batch.abort();
   }
   await buildStep('Setting up furniture…');

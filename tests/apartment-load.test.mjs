@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate as flush } from 'node:timers/promises';
 import { getEventListeners } from 'node:events';
+import { apartmentCache } from '../src/game/apartment-cache.js';
 import { readyWithin, roomAsset, roomDownloads } from '../src/game/apartment-load.js';
 import { apartmentImages, linkPrograms, watchGraphics } from '../src/game/apartment-images.js';
 
@@ -244,4 +245,88 @@ test('a browser with VideoFrame but no working pixel copy can still upload relie
   await images.upload({ initTexture(map) { channels.push(...map.image.data); } }, new AbortController().signal, () => {});
   assert.deepEqual(channels, [92, 107, 240]);
   assert.ok(closed);
+});
+
+const pageUrl = 'https://example.com/rage-room/app/?t=123';
+const fileUrl = (name) => new URL('assets/' + name, pageUrl).href;
+const layoutUrl = fileUrl('flat-12345678.json');
+
+function storage(t, entries = new Map()) {
+  const store = {
+    keys: async () => Array.from(entries.keys(), (url) => ({ url })),
+    match: async (url) => new Response(entries.get(url)),
+    put: async (url, response) => entries.set(url, await response.blob()),
+    delete: async (url) => entries.delete(url),
+  };
+  globalThis.caches = { open: async (name) => {
+    assert.equal(name, 'rage-room:apartment:v1:/rage-room/app/');
+    return store;
+  } };
+  t.after(() => { delete globalThis.caches; });
+  return store;
+}
+
+test('saved files survive a new iframe URL and a new release replaces only changed assets', async (t) => {
+  clock(t);
+  const entries = new Map();
+  storage(t, entries);
+  const mesh = fileUrl('flat1-ABCDEFGH.bin'), texture = fileUrl('wood-01234567.webp');
+  const updated = fileUrl('wood-01234568.webp');
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    requests.push(url);
+    return new Response('file');
+  });
+  const cache = await apartmentCache(layoutUrl, pageUrl);
+  assert.equal(await apartmentCache(fileUrl('flat.json'), pageUrl), undefined);
+  assert.ok(!cache.canSave('https://elsewhere.com/assets/flat-12345678.json'));
+  assert.ok(!cache.canSave(fileUrl('flat-12345678.json?cache=no')));
+  const blob = (r) => r.blob();
+  await roomAsset(mesh, text, null, null, { cache, size: 4 });
+  await roomAsset(texture, blob, null, null, { cache, size: 4 });
+  const next = await apartmentCache(layoutUrl, pageUrl + '4');
+  let restored = 0;
+  const options = { cache: next, size: 4, hit: (bytes) => { restored += bytes; } };
+  assert.equal(await roomAsset(mesh, text, null, null, options), 'file');
+  assert.equal((await roomAsset(texture, blob, null, null, options)).size, 4);
+  next.prune(new Set([mesh, updated]));
+  await roomAsset(updated, blob, null, null, options);
+  assert.equal(restored, 8);
+  assert.deepEqual(requests, [mesh, texture, updated]);
+  assert.deepEqual([...entries.keys()], [mesh, updated]);
+});
+
+test('invalid cached layout waits for Play and a truncated mesh is fetched again', async (t) => {
+  clock(t);
+  const mesh = fileUrl('flat1-ABCDEFGH.bin');
+  const entries = new Map([[layoutUrl, 'invalid'], [mesh, 'cut']]);
+  storage(t, entries);
+  const cache = await apartmentCache(layoutUrl, pageUrl);
+  const get = t.mock.method(globalThis, 'fetch', async () => new Response('{"ok":true}'));
+  const gate = Promise.withResolvers();
+  const pending = roomAsset(layoutUrl, (r) => r.json(), null, null, { cache, enter: gate.promise });
+  await flush();
+  assert.equal(get.mock.callCount(), 0);
+  gate.resolve();
+  assert.deepEqual(await pending, { ok: true });
+  assert.equal(await roomAsset(mesh, text, null, null, { cache, size: 11 }), '{"ok":true}');
+  assert.equal(get.mock.callCount(), 2);
+  assert.equal(entries.get(mesh).size, 11);
+});
+
+test('blocked or stalled storage and quota exhaustion leave downloads available', async (t) => {
+  const advance = clock(t);
+  const store = storage(t, new Map([[layoutUrl, 'layout']]));
+  store.put = async () => { throw new DOMException('full', 'QuotaExceededError'); };
+  const cache = await apartmentCache(layoutUrl, pageUrl);
+  t.mock.method(globalThis, 'fetch', async () => new Response('file'));
+  assert.equal(await roomAsset(fileUrl('flat1-ABCDEFGH.bin'), text, null, null, { cache }), 'file');
+  assert.ok(!cache.canSave(layoutUrl));
+  assert.equal(await roomAsset(layoutUrl, text, null, null, { cache }), 'layout');
+  globalThis.caches.open = () => { throw new DOMException('blocked', 'SecurityError'); };
+  assert.equal(await apartmentCache(layoutUrl, pageUrl), undefined);
+  globalThis.caches.open = () => new Promise(() => {});
+  const stalled = apartmentCache(layoutUrl, pageUrl);
+  advance(1001);
+  assert.equal(await stalled, undefined);
 });

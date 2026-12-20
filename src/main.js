@@ -1,3 +1,5 @@
+import layout from '../packed/flat.json?url';
+import { apartmentCache } from './game/apartment-cache.js';
 import { connectFree4Talk } from './game/free4talk.js';
 import { createAudio } from './game/audio.js';
 import { createFoyer } from './game/foyer.js';
@@ -25,11 +27,26 @@ help.addEventListener('click', (event) => {
 
 const app = connectFree4Talk(window);
 const start = document.querySelector('#quick-play');
-let foyer;
+// Reuse one renderer and one set of Three programs from the returning
+// player's lobby through the first frame. Audio and input still need a click.
+let foyer, session, enter;
+const entered = new Promise((resolve) => { enter = resolve; });
+const cache = apartmentCache(layout);
+function prepare() {
+  return session ??= Promise.all([readyWithin(import('./game/session.js')), cache])
+    .then(([engine, saved]) => engine.launch(saved, entered));
+}
 function openLobby() {
   if (foyer) return;
   foyer = createFoyer(lobby, app);
   start.disabled = false;
+  cache.then((saved) => {
+    if (!saved?.has(layout) || document.hidden || lobby.inert || navigator.connection?.saveData) return;
+    prepare().catch(() => {
+      // A speculative import or context failure must not disable Play.
+      if (!lobby.inert) session = null;
+    });
+  });
 }
 if (app) {
   start.disabled = true;
@@ -45,6 +62,7 @@ if (app) {
 } else openLobby();
 start.onclick = async (event) => {
   if (lobby.inert) return;
+  const started = performance.now();
   // Browser permissions are tied to this click. Ask before the first await.
   const audio = createAudio(sound);
   app?.watch(() => audio.setMinimized(app.minimized));
@@ -70,11 +88,15 @@ start.onclick = async (event) => {
   if (!app) addEventListener('popstate', backToMenu);
 
   try {
-    await foyer(event, audio, loading);
+    const transition = foyer(event, audio, loading);
     loadingStep('Loading game engine…');
-    const { launch } = await readyWithin(import('./game/session.js'));
-    await launch(audio, pause, app);
+    enter({ audio, pause, app, transition });
+    await Promise.all([prepare(), transition]);
     pause.start();
+    const summary = document.querySelector('#cache-status');
+    const seconds = ((performance.now() - started) / 1000).toFixed(1);
+    summary.textContent = 'Ready in ' + seconds + ' s' + (summary.textContent ? ' · ' + summary.textContent : '');
+    summary.hidden = false;
   } catch (error) {
     console.error('Could not load the apartment', error);
     const stage = loading.querySelector('.room-step')?.textContent ?? 'Opening room';

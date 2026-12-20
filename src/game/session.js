@@ -14,20 +14,21 @@ const palette = {
   screen: '#72ba77',
 };
 
-export async function launch(audio, pause, app) {
+export async function launch(cache, entered) {
   // Use the game's real context to catch unavailable WebGL before fetching the room.
   loadingStep('Checking graphics…');
   const canvas = document.querySelector('figure canvas');
   const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  loadingStep('Loading apartment engine…');
-  const { loadApartment } = await readyWithin(import('./apartment.js'));
   renderer.shadowMap.type = PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.enabled = true;
   const startup = new AbortController();
   try {
-    const quality = document.querySelector('#quality').value;
-    const { world, media } = await loadApartment(Object.keys(palette), quality, renderer, startup.signal);
+    loadingStep('Loading apartment engine…');
+    const { loadApartment } = await readyWithin(import('./apartment.js'));
+    const { world, media } = await loadApartment(Object.keys(palette), renderer, startup.signal, cache, entered);
+    const { audio, pause, app, transition } = await entered;
+    await transition;
     const { title, layout, recipe, regions } = world;
     const { model, studio, empty } = media;
     const room = { model, layout, key: 'apartment', title, studio };
@@ -46,6 +47,9 @@ export async function launch(audio, pause, app) {
       },
       { qa: new URLSearchParams(location.search).has('qa'), audio, pause, app, renderer },
     );
+  } catch (error) {
+    if (!document.querySelector('#lobby').inert) renderer.dispose();
+    throw error;
   } finally {
     startup.abort();
   }
