@@ -173,9 +173,10 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
         const row = crew.children[i];
         if (!row) return;
         const [score, attempts] = match.records.get(id) ?? [0, 0];
+        const lives = match.duel?.lives[match.duel.players.indexOf(id)];
         row.lastElementChild.textContent = (id === match.me ? 'You · ' : '') +
           (role === 'OWNER' ? 'Owner' : 'Guest') + ' · ' + score + ' pts / ' + attempts +
-          (match.duel?.players.includes(id) ? ' · ' + match.duel.lives[match.duel.players.indexOf(id)] + ' lives' : '');
+          (lives === undefined ? '' : ' · ' + lives + (lives === 1 ? ' life' : ' lives'));
       });
     }
   }

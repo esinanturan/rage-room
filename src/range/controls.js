@@ -95,8 +95,9 @@ export function rangeControls(game, hud, match, pause) {
       const who = match.winner === match.me ? 'You' : survivor === 0 ? 'Owner' : 'Guest';
       headline = who + ' · ' + match.duel.lives[survivor] + '–0';
     }
-    const summary = match.mode === 'trial' ? shots + ' shots' :
-      match.duel ? score + ' pts · ' + shots + ' shots' : (stats?.hits ?? 0) + '/' + targetCount + ' hits';
+    const attempts = shots + (shots === 1 ? ' shot' : ' shots');
+    const summary = match.mode === 'trial' ? attempts :
+      match.duel ? score + ' pts · ' + attempts : (stats?.hits ?? 0) + '/' + targetCount + ' hits';
     const replay = !match.host() ? 'Waiting for the owner to start a round' :
       match.duel && !match.canDuel ? 'Waiting for a second player' : 'Press ' + (index + 1) + ' or tap ' + label + ' to replay';
     message.innerHTML = `<small>${title}</small><b>${headline}</b>

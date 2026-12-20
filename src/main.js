@@ -158,6 +158,10 @@ start.onclick = async (event) => {
     console.error('Could not load the scene', error);
     const stage = loading.querySelector('.room-step')?.textContent ?? 'Opening room';
     loading.textContent = '';
+    if (startingRange && /dynamically imported module|importing a module script|module script failed|preload CSS/i.test(error.message)) {
+      pause.fail('Could not download the shooting range. Press Exit to refresh the lobby, then select Poligon and try again.');
+      return;
+    }
     if (/graphics|shader/i.test(error.message)) {
       if (compatible) {
         pause.fail('Graphics setup failed in compatibility mode. Check browser graphics acceleration and update your graphics driver.');
