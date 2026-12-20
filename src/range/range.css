@@ -67,7 +67,20 @@
   margin-left: 7px;
   font: 700 18px/1 ui-monospace, monospace;
 }
-.range-board span:last-child b { color: #ffa955; }
+.range-board span:nth-child(3) b { color: #ffa955; }
+.range-board .range-combo.hot { color: #d7fb88; text-shadow: 0 0 10px #b4f83f88; }
+.range-challenge {
+  position: absolute;
+  left: 50%;
+  top: calc(max(14px, env(safe-area-inset-top)) + 83px);
+  transform: translateX(-50%);
+  border-radius: 5px;
+  background: #10171cf0;
+  color: #81ffe0;
+  padding: 6px 11px;
+  font: 700 12px/1 var(--mono);
+  white-space: nowrap;
+}
 .range-hint { bottom: 16px; padding: 9px 16px; }
 .range-touch { display: none; }
 @media (max-width: 800px) {
@@ -104,7 +117,7 @@
 }
 .range-drills {
   display: grid;
-  grid-template-columns: repeat(4, auto);
+  grid-template-columns: repeat(7, auto);
   padding: 4px;
   gap: 3px;
 }
@@ -133,6 +146,7 @@
 .game .range-drills button[aria-pressed=true] { color: #161a1c; background: #ffa451; }
 .game .range-drills button[aria-pressed=true]:enabled:hover { background: #ffc07c; }
 .game .range-drills button:disabled { cursor: default; opacity: 1; }
+.game .range-drills button:disabled[aria-pressed=false] { opacity: .55; }
 .game .range-drills svg { width: 17px; height: 17px; stroke-width: 1.8; }
 .range-drills kbd {
   padding: 2px 4px;
@@ -196,11 +210,11 @@
 .range-message small { font-size: 13px; color: #ffac60; text-transform: uppercase; letter-spacing: 2px; }
 .range-message b { font-size: 36px; }
 .range-message span { font: 500 13px/1.3 system-ui, sans-serif; }
-@media (max-width: 850px), (any-pointer: coarse) {
+@media (max-width: 1170px), (any-pointer: coarse) {
   .range-drills kbd, .range-hint { display: none; }
   .game .range-drills button { padding: 0 9px; }
 }
-@media (max-width: 620px) {
+@media (max-width: 930px) {
   .range-hud .range-drills {
     left: max(6px, env(safe-area-inset-left));
     right: max(6px, env(safe-area-inset-right));
@@ -208,13 +222,29 @@
   }
   .game .range-hud .range-drills button {
     padding: 0 3px;
-    font-size: 11px;
+    font-size: clamp(9px, 2.5vw, 12px);
     flex-direction: column;
     gap: 3px;
   }
   .in-game:has(.poligon) #room-status { display: none; }
-  .poligon #fps { top: 98px; padding: 5px 8px; font-size: 10px; }
+}
+@media (max-width: 620px) {
+  .poligon #fps { top: 54px; padding: 5px 8px; font-size: 10px; }
+  .poligon #fps span { display: none; }
   .range-drill-info { top: 51px; }
+  .range-challenge { top: 91px; font-size: 11px; }
+  .range-board span { padding: 0 4px; letter-spacing: .3px; }
+  .range-board b { font-size: 13px; }
+}
+@media (max-width: 450px) {
+  .range-hud .range-drills { gap: 1px; padding: 3px; }
+  .game .range-hud .range-drills button { padding: 0 1px; }
+  .poligon #fps { left: 4px; top: 92px; }
+  .range-board { left: 8px; transform: none; }
+  .poligon #pause { width: 32px; height: 32px; right: 6px; }
+  .range-board span { font-size: 8px; padding: 0 3px; }
+  .range-message { padding: 16px; }
+  .range-message span { font-size: 12px; }
 }
 @media (max-height: 480px) {
   .range-hint { display: none; }

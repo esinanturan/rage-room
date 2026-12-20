@@ -1,4 +1,7 @@
-import { countdown, isDrill, laneAt, playable, slide, turn, waveAt } from './drills.js';
+import {
+  clayAt, clayDistance, clayRadius, clayTilt, duelWindow, interval, isDrill, laneAt,
+  leadIn, multiplier, oneShot, playable, requiredRing, slide, turn, waveAt,
+} from './drills.js';
 
 // All players stand on one firing line. Intersect the centre ray with the
 // scored paper, independent of display aspect, zoom and the cosmetic flutter.
@@ -11,6 +14,12 @@ export const validAim = (aim) => Array.isArray(aim) && aim.length === 2 &&
 
 export function score([x, y], mode = 'practice', time = 0) {
   const wave = waveAt(mode, time);
+  if (mode === 'clay') {
+    const disc = clayAt(time);
+    const dx = x * clayDistance - disc.x, dy = (eye + y * clayDistance - disc.y) / Math.sin(clayTilt);
+    const broken = dx * dx + dy * dy <= clayRadius * clayRadius;
+    return { lane: -1, points: broken ? 10 : 0, disc: broken ? disc : null };
+  }
   const angle = wave < 0 ? 0 : turn(mode, time);
   for (const [i, [cx, cy, distance]] of lanes.entries()) {
     if (wave >= 0 && laneAt(wave) !== i) continue;
@@ -19,23 +28,41 @@ export function score([x, y], mode = 'practice', time = 0) {
     if (facing <= 0) continue;
     const u = (x * distance - cx - offset) / facing;
     const v = eye + y * (distance + u * Math.sin(angle)) - cy;
-    if (Math.abs(u) <= width / 2 && Math.abs(v) <= height / 2)
-      return { lane: i, u, v, points: Math.max(0, 10 - Math.floor(Math.hypot(u, v) / radius * 10)) };
+    if (Math.abs(u) <= width / 2 && Math.abs(v) <= height / 2) {
+      const ring = Math.max(0, 10 - Math.floor(Math.hypot(u, v) / radius * 10));
+      return { lane: i, u, v, ring, points: mode === 'precision' && ring < requiredRing(wave) ? 0 : ring };
+    }
   }
   return { lane: -1, points: 0 };
 }
 
 const validId = (id) => typeof id === 'string' && id.length > 0 && id.length <= 128;
+const natural = n => Number.isSafeInteger(n) && n >= 0;
+const pair = (a, valid) => Array.isArray(a) && a.length === 2 && a.every(valid);
+const validRing = n => natural(n) && n <= 10;
+const validDuel = (d, owner) => d && pair(d.players, validId) && d.players[0] === owner &&
+  d.players[1] !== owner && natural(d.wave) && pair(d.lives, n => natural(n) && n <= 3) &&
+  pair(d.rings, n => n === null || validRing(n)) && pair(d.previous, validRing);
+const validStats = s => s && natural(s.hits) && natural(s.chain) && natural(s.best) &&
+  s.chain <= s.best && s.best <= s.hits && (s.wave === -1 || natural(s.wave));
 
 // Guests supply aim rays and their display time. Authoritative totals and the latest holes
 // fit in a single packet regardless of how long the range has been open.
 export function rangeMatch(app, { status, clear, impact, point, clock = () => performance.now() }) {
   const records = new Map(), holes = [], limits = new Map();
+  const stats = new Map(), joined = new Set();
+  let duel, broken = -1, pending = -1;
   const me = app?.me.id ?? 'local';
   let owner, peers = [], round, seq = 0, retry, lastAim = 0, lastRay;
   let mode = 'practice', start = 0, pausedAt, requested, transit = 0;
   const elapsed = () => (pausedAt ?? clock()) - start;
   const host = () => owner === me;
+  const opponent = () => joined.values().next().value;
+  function winner() {
+    if (!duel) return;
+    if (!duel.lives[0]) return duel.players[1];
+    if (!duel.lives[1]) return duel.players[0];
+  }
   const send = (ids, op, fields, protocol = 'TCP') =>
     app?.send(ids, { type: 'poligon', op, round, ...fields }, protocol);
   function reset(next, drill = 'practice', time = 0) {
@@ -47,6 +74,9 @@ export function rangeMatch(app, { status, clear, impact, point, clock = () => pe
     holes.length = 0;
     limits.clear();
     records.clear();
+    stats.clear();
+    duel = null;
+    broken = pending = -1;
     clear();
   }
   function join() {
@@ -57,18 +87,66 @@ export function rangeMatch(app, { status, clear, impact, point, clock = () => pe
     send([owner], 'join');
   }
   function publish(to) {
-    send(to, 'state', { seq, mode, time: elapsed(), holes: holes.slice(), records: [...records] });
+    send(to, 'state', { seq, mode, time: elapsed(), holes: holes.slice(), records: [...records],
+      stats: [...stats], broken, duel });
+  }
+  function verdict() {
+    send(peers, 'verdict', { seq: ++seq, duel, time: elapsed() });
+    status();
+  }
+  // Only the owner settles the duel. A suspension can skip empty rounds,
+  // which are ties, without looping over every missed timer.
+  function advance() {
+    if (!duel || !host() || winner()) return;
+    const due = Math.floor((elapsed() + interval('duel') - duelWindow) / interval('duel'));
+    if (due <= duel.wave) return;
+    const [a, b] = duel.rings.map(n => n ?? 0);
+    if (a !== b) duel.lives[a < b ? 0 : 1]--;
+    duel.previous = [a, b];
+    duel.rings = [null, null];
+    duel.wave = due;
+    verdict();
+  }
+  function leave(id) {
+    if (!joined.delete(id)) return;
+    if (duel?.players[1] === id && !winner()) {
+      duel.lives[1] = 0;
+      verdict();
+    }
+    status();
+  }
+  function permitted(id, time) {
+    if (!playable(mode, time)) return false;
+    const wave = waveAt(mode, time);
+    if (mode === 'clay') return broken !== wave;
+    if (oneShot(mode) && stats.get(id)?.wave === wave) return false;
+    return !duel || (!winner() && duel.players.includes(id) && duel.wave === wave);
+  }
+  function chain(id, wave) {
+    const s = stats.get(id);
+    if (!s || ((oneShot(mode) || mode === 'clay') && wave > s.wave + 1)) return 0;
+    return s.chain;
   }
   function fired(id, ray, time) {
     const hit = score(ray, mode, time);
+    const wave = waveAt(mode, time);
+    if (hit.disc) broken = wave;
+    if (duel) duel.rings[duel.players.indexOf(id)] = hit.points;
+    const s = stats.get(id) ?? { hits: 0, best: 0 };
+    s.chain = hit.points ? chain(id, wave) + 1 : 0;
+    s.wave = wave;
+    if (hit.points) s.hits++;
+    s.best = Math.max(s.best, s.chain);
+    stats.set(id, s);
+    const factor = multiplier(s.chain);
     const [points, shots] = records.get(id) ?? [0, 0];
-    records.set(id, [points + hit.points, shots + 1]);
+    records.set(id, [points + hit.points * factor, shots + 1]);
     if (hit.lane !== -1) {
       if (holes.length === 48) holes.shift();
       holes.push([id, ray, time]);
     }
     seq++;
-    impact(id, hit, false, waveAt(mode, time));
+    impact(id, hit, false, wave, factor);
   }
   function allow(id, op, interval) {
     const now = clock();
@@ -79,17 +157,21 @@ export function rangeMatch(app, { status, clear, impact, point, clock = () => pe
     return true;
   }
   function commit(id, ray, at) {
+    advance();
     const now = elapsed();
-    if (!playable(mode, now) || !allow(id, 'shot', 90)) return;
+    if (!permitted(id, now) || !allow(id, 'shot', 90)) return;
     // Compensate only for recent display/transport delay. The host always
     // checks the actual start and finish before accepting a shot.
     const time = Number.isFinite(at) && at >= 0 && at <= now && now - at <= 350 ? at : now;
+    if ((oneShot(mode) || mode === 'clay') && waveAt(mode, time) !== waveAt(mode, now)) return;
     fired(id, ray, time);
     send(peers, 'shot', { id, ray, seq, time });
   }
   function restart(drill = mode) {
-    if (!host() || !isDrill(drill)) return;
-    reset(crypto.randomUUID(), drill, drill === 'trial' ? -countdown : 0);
+    if (!host() || !isDrill(drill) || (drill === 'duel' && !opponent())) return;
+    reset(crypto.randomUUID(), drill, -leadIn(drill));
+    if (mode === 'duel') duel = { players: [me, opponent()], wave: 0, lives: [3, 3],
+      rings: [null, null], previous: [0, 0] };
     publish(peers);
     status();
   }
@@ -97,9 +179,11 @@ export function rangeMatch(app, { status, clear, impact, point, clock = () => pe
     const members = app?.members ?? [{ id: me, role: 'OWNER' }];
     const next = members.find(p => p.role === 'OWNER')?.id;
     peers = members.map(p => p.id).filter(id => id !== me);
-    for (const map of [records, limits])
+    for (const map of [records, limits, stats])
       for (const id of map.keys()) if (id !== me && !peers.includes(id)) map.delete(id);
+    for (const id of joined) if (!peers.includes(id)) leave(id);
     if (next !== owner) {
+      joined.clear();
       owner = next;
       requested = undefined;
       transit = 0;
@@ -118,14 +202,24 @@ export function rangeMatch(app, { status, clear, impact, point, clock = () => pe
     if (op === 'aim' && round && m.round === round && validAim(ray) && allow(from, 'aim', 55))
       point(from, ray);
     if (host()) {
-      if (op === 'join' && allow(from, 'join', 250)) publish([from]);
+      if (op === 'leave') leave(from);
+      if (op === 'join' && allow(from, 'join', 250)) {
+        joined.add(from);
+        advance();
+        publish([from]);
+        status();
+      }
       if (op === 'fire' && m.round === round && validAim(ray)) commit(from, ray, m.time);
       return;
     }
     if (from !== owner || !validId(m.round) || !Number.isSafeInteger(m.seq) || m.seq < 0) return;
     if (!Number.isFinite(m.time) || m.time > Number.MAX_SAFE_INTEGER) return;
     if (op === 'state') {
-      if (!isDrill(m.mode) || m.time < (m.mode === 'trial' ? -countdown : 0)) return;
+      if (!isDrill(m.mode) || m.time < -leadIn(m.mode) ||
+          (m.mode === 'duel' ? !validDuel(m.duel, owner) : m.duel !== null) ||
+          !(m.broken === -1 || (m.mode === 'clay' && natural(m.broken))) ||
+          !Array.isArray(m.stats) || m.stats.length > 128 ||
+          !m.stats.every(s => Array.isArray(s) && validId(s[0]) && validStats(s[1]))) return;
       if (m.round === round && m.seq <= seq) {
         if (m.seq === seq) clearTimeout(retry);
         return;
@@ -142,6 +236,9 @@ export function rangeMatch(app, { status, clear, impact, point, clock = () => pe
       requested = undefined;
       reset(m.round, m.mode, m.time + transit);
       seq = m.seq;
+      duel = m.duel;
+      broken = m.broken;
+      for (const [id, value] of m.stats) stats.set(id, value);
       for (const [id, value] of m.records) records.set(id, value);
       for (const [id, ray, time] of m.holes) {
         const wave = waveAt(mode, time);
@@ -150,16 +247,31 @@ export function rangeMatch(app, { status, clear, impact, point, clock = () => pe
         if (hit.lane !== -1) impact(id, hit, true, wave);
       }
       status();
-    } else if (op === 'shot' && m.round === round && validId(id) && validAim(ray) && m.seq > seq) {
-      if (!playable(mode, m.time)) return;
-      if (m.seq === seq + 1) fired(id, ray, m.time);
-      else join();
+    } else if (m.round === round && m.seq > seq && (op === 'verdict' || op === 'shot')) {
+      if (m.seq !== seq + 1) return join();
+      if (op === 'verdict' && duel && validDuel(m.duel, owner)) {
+        duel = m.duel;
+        seq = m.seq;
+        status();
+      } else if (op === 'shot' && validId(id) && validAim(ray) && permitted(id, m.time)) {
+        fired(id, ray, m.time);
+      }
     }
   });
   const match = {
-    me, host, restart, elapsed,
+    me, host, restart, elapsed, advance,
+    leave() { if (owner && !host()) send([owner], 'leave'); },
+    get canDuel() { return !!opponent(); },
+    get duel() { return duel; },
+    get winner() { return winner(); },
+    get broken() { return broken; },
+    get stats() { return stats; },
+    get streak() { return chain(me, waveAt(mode, elapsed())); },
     get mode() { return mode; },
-    get live() { return !!round && playable(mode, elapsed()); },
+    get live() {
+      const time = elapsed();
+      return !!round && permitted(me, time) && (!oneShot(mode) || pending !== waveAt(mode, time));
+    },
     pause(value) {
       // Free4Talk rounds continue for everyone else while a menu is open.
       if (app) return;
@@ -174,9 +286,12 @@ export function rangeMatch(app, { status, clear, impact, point, clock = () => pe
     get records() { return records; },
     fire(ray) {
       const time = elapsed();
-      if (!round || !playable(mode, time) || !validAim(ray)) return;
+      if (!match.live || !validAim(ray)) return;
       if (host()) commit(me, ray, time);
-      else send([owner], 'fire', { ray, time });
+      else {
+        if (oneShot(mode)) pending = waveAt(mode, time);
+        send([owner], 'fire', { ray, time });
+      }
     },
     aim(time, ray) {
       if (!round || !peers.length || time - lastAim < 110) return;

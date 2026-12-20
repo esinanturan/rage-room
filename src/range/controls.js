@@ -1,4 +1,4 @@
-import { drills, duration, interval, laneAt, waveAt } from './drills.js';
+import { drills, deadline, duelWindow, interval, laneAt, multiplier, requiredRing, targetCount, waveAt } from './drills.js';
 import { lanes, width } from './match.js';
 
 const icons = [
@@ -6,6 +6,9 @@ const icons = [
   '<path d="m6 8-4 4 4 4m12-8 4 4-4 4M2 12h20"/><circle cx="12" cy="12" r="6"/>',
   '<path d="M3 20h18M6 17V9a6 6 0 1 1 12 0v8ZM9 11l3-3 3 3m-3-3v6"/>',
   '<circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v4m6 2 2-2m-8 8 3-4"/>',
+  '<ellipse cx="13" cy="11" rx="9" ry="4" transform="rotate(-25 13 11)"/><path d="m3 17 4-2m-3 6 6-3"/>',
+  '<circle cx="12" cy="12" r="7"/><path d="M12 2v6m0 8v6M2 12h6m8 0h6"/>',
+  '<circle cx="7" cy="8" r="3"/><circle cx="17" cy="8" r="3"/><path d="M2 19v-2a5 5 0 0 1 9-3m11 5v-2a5 5 0 0 0-9-3m-1 1v6"/>',
 ];
 
 function buttons() {
@@ -24,6 +27,11 @@ function buttons() {
 export function rangeControls(game, hud, match, pause) {
   const dock = buttons(), menu = buttons();
   const hint = hud.querySelector('.range-hint');
+  const combo = hud.querySelector('.range-combo');
+  const challenge = document.createElement('div');
+  challenge.className = 'range-challenge';
+  challenge.hidden = true;
+  hud.append(challenge);
   const restart = game.querySelector('#clear');
   const info = document.createElement('div');
   info.className = 'range-drill-info';
@@ -39,7 +47,7 @@ export function rangeControls(game, hud, match, pause) {
   game.querySelector('.pause-actions').after(caption, menu);
 
   function choose(id) {
-    if (!match.host() || pause.recovering || (id === match.mode && !finished)) return;
+    if (!match.host() || (id === 'duel' && !match.canDuel) || pause.recovering || (id === match.mode && !finished)) return;
     match.restart(id);
     if (pause.state === 'paused') pause.resume(true);
     else game.querySelector('canvas').focus({ preventScroll: true });
@@ -56,66 +64,127 @@ export function rangeControls(game, hud, match, pause) {
       for (const button of group.children) {
         const active = button.dataset.drill === mode;
         button.setAttribute('aria-pressed', String(active));
-        button.disabled = active && !finished;
+        const waiting = button.dataset.drill === 'duel' && !match.canDuel;
+        button.disabled = waiting || (active && !finished);
+        if (button.dataset.drill === 'duel')
+          button.title = waiting ? 'A second player must enter Poligon' : 'Three lives · One shot each per round';
       }
     }
     name.textContent = label;
-    restart.disabled = !host;
-    restart.textContent = mode === 'trial' ? 'Restart trial' : 'Reset scores';
-    caption.textContent = host ? 'Starting a new drill resets scores' : 'The owner chooses the drill.';
+    restart.disabled = !host || (mode === 'duel' && !match.canDuel);
+    restart.textContent = mode === 'trial' ? 'Restart trial' : mode === 'duel' ? 'Rematch' : 'Reset scores';
+    caption.textContent = !host ? 'The owner chooses the drill.' : match.canDuel ?
+      'Starting a new drill resets scores' : 'Duel unlocks when a second player enters Poligon.';
     hint.textContent = (mode === 'practice' ? 'Click to fire · Shift to zoom · R to reload' : description) +
-      (host ? ' · 1–4 to switch · Esc for controls' : '');
+      (host ? ' · 1–7 to switch · Esc for controls' : '');
     if (finished) result();
   }
   function result() {
     const [score, shots] = match.records.get(match.me) ?? [0, 0];
+    const stats = match.stats.get(match.me);
     const place = 1 + [...match.records.values()].filter(([points]) => points > score).length;
     const rank = match.records.size > 1 && shots ? ' · Rank ' + place : '';
-    message.innerHTML = `<small>Time’s up</small><b>${score} pts</b>
-      <span>${shots} shots${rank} · Esc for scores</span>
-      <span>${match.host() ? 'Press 4 or tap Time trial to replay' : 'Waiting for the owner to start a round'}</span>`;
+    const index = drills.findIndex(([id]) => id === match.mode);
+    const label = drills[index][1];
+    let title = match.mode === 'trial' ? 'Time’s up' : label + ' complete';
+    let headline = score + ' pts';
+    if (match.duel) {
+      const i = match.duel.players.indexOf(match.me);
+      title = i < 0 ? 'Duel over' : match.winner === match.me ? 'Victory' : 'Eliminated';
+      const survivor = match.duel.lives.indexOf(0) === 0 ? 1 : 0;
+      const who = match.winner === match.me ? 'You' : survivor === 0 ? 'Owner' : 'Guest';
+      headline = who + ' · ' + match.duel.lives[survivor] + '–0';
+    }
+    const summary = match.mode === 'trial' ? shots + ' shots' :
+      match.duel ? score + ' pts · ' + shots + ' shots' : (stats?.hits ?? 0) + '/' + targetCount + ' hits';
+    const replay = !match.host() ? 'Waiting for the owner to start a round' :
+      match.duel && !match.canDuel ? 'Waiting for a second player' : 'Press ' + (index + 1) + ' or tap ' + label + ' to replay';
+    message.innerHTML = `<small>${title}</small><b>${headline}</b>
+      <span>${summary}${match.duel ? '' : rank} · Best streak ${stats?.best ?? 0}</span>
+      <span>${replay}</span>`;
   }
+  function duelText(duel, wave, intermission) {
+    const i = duel.players.indexOf(match.me);
+    if (i < 0) return 'Spectating · Owner ' + duel.lives[0] + ' – ' + duel.lives[1] + ' Guest';
+    const lives = 'You ' + duel.lives[i] + ' – ' + duel.lives[1 - i] + ' Rival';
+    if (intermission && duel.wave > wave) {
+      const a = duel.previous[i], b = duel.previous[1 - i];
+      return (a === b ? 'Tie' : a > b ? 'Won' : 'Lost') + ' ' + a + '–' + b + ' · ' + lives;
+    }
+    return lives + (duel.rings[i] === null ? ' · One shot' : ' · Shot ' + duel.rings[i]);
+  }
+  let lastChain = -1;
   function tick(time, aim) {
-    const mode = match.mode, trial = mode === 'trial';
-    const end = trial && time >= duration;
+    const mode = match.mode, limit = deadline(mode), duel = match.duel;
+    const end = time >= limit || !!match.winner;
+    const wave = time < 0 || end ? -1 : waveAt(mode, time);
+    const period = interval(mode);
+    const age = wave < 0 ? 0 : time % period;
+    const between = duel && age >= duelWindow;
+    const streak = match.streak;
+    if (lastChain !== streak) {
+      lastChain = streak;
+      combo.textContent = multiplier(streak) + '×';
+      combo.classList.toggle('hot', streak >= 3);
+    }
     if (finished !== end || mode !== lastMode) {
       lastMode = mode;
       finished = end;
       seconds = lastWave = undefined;
       update();
-      timer.hidden = !trial;
+      timer.hidden = !duel && !Number.isFinite(limit);
       message.hidden = !end && time >= 0;
     }
-    if (trial) {
-      const left = Math.max(0, Math.ceil((duration - Math.max(0, time)) / 1000));
+    if (time < 0) {
+      const prompt = 'Ready · ' + Math.ceil(-time / 1000);
+      if (message.textContent !== prompt) message.textContent = prompt;
+      message.hidden = false;
+    } else if (!end && !message.hidden) message.hidden = true;
+    if (!timer.hidden) {
+      const remaining = duel ? (between ? period : duelWindow) - age : limit - Math.max(0, time);
+      const left = end ? 0 : Math.max(0, Math.ceil(remaining / 1000));
       if (left !== seconds) {
         seconds = left;
         timer.textContent = '0:' + String(left).padStart(2, '0');
-        timer.classList.toggle('urgent', left <= 5);
+        timer.classList.toggle('urgent', left <= (duel ? 2 : 5));
       }
-      if (time < 0) {
-        const prompt = 'Ready · ' + Math.ceil(-time / 1000);
-        if (message.textContent !== prompt) message.textContent = prompt;
-        message.hidden = false;
-      } else if (!end) message.hidden = true;
     }
-    const wave = time < 0 || end ? -1 : waveAt(mode, time);
     if (wave !== lastWave) lane.hidden = progress.hidden = wave < 0;
+    let detail = '';
     if (wave >= 0) {
-      const i = laneAt(wave), [x,, distance] = lanes[i];
-      const dx = x - aim * distance;
-      const direction = Math.abs(dx) < width / 2 ? 0 : Math.sign(dx);
-      if (wave !== lastWave || direction !== lastDirection)
-        lane.textContent = (direction < 0 ? '← ' : '') + 'Lane 0' + (i + 1) + (direction > 0 ? ' →' : '');
-      lastDirection = direction;
-      progress.style.transform = 'scaleX(' + (1 - time % interval(mode) / interval(mode)) + ')';
+      if (mode === 'clay') {
+        const text = match.broken === wave ? 'Broken' : 'Disc ' + (wave + 1) + '/' + targetCount;
+        if (lane.textContent !== text) lane.textContent = text;
+      } else {
+        const i = laneAt(wave), [x,, distance] = lanes[i];
+        const dx = x - aim * distance;
+        const direction = Math.abs(dx) < width / 2 ? 0 : Math.sign(dx);
+        if (between) {
+          if (lane.textContent !== 'Next up') lane.textContent = 'Next up';
+        } else if (wave !== lastWave || direction !== lastDirection)
+          lane.textContent = (direction < 0 ? '← ' : '') + 'Lane 0' + (i + 1) + (direction > 0 ? ' →' : '');
+        lastDirection = direction;
+      }
+      if (mode === 'precision') {
+        const ring = requiredRing(wave);
+        const goal = ring === 10 ? 'Bullseye' : 'Ring ' + ring + '+';
+        detail = (wave + 1) + '/' + targetCount + ' · ' + goal +
+          (match.stats.get(match.me)?.wave === wave ? ' · Shot taken' : ' · One shot');
+      }
+      if (duel) detail = duelText(duel, wave, between);
+      const fraction = between ? (period - age) / (period - duelWindow) : 1 - age / (duel ? duelWindow : period);
+      progress.style.transform = 'scaleX(' + fraction + ')';
+    }
+    if (challenge.textContent !== detail) {
+      challenge.textContent = detail;
+      challenge.hidden = !detail;
     }
     lastWave = wave;
   }
   return {
     tick, update,
     shortcut(code) {
-      const key = /^(?:Digit|Numpad)([1-4])$/.exec(code);
+      const key = /^(?:Digit|Numpad)([1-7])$/.exec(code);
       if (key) choose(drills[key[1] - 1][0]);
     },
   };

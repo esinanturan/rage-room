@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { lanes, eye, radius, score, validAim, rangeMatch } from '../src/range/match.js';
-import { countdown, duration, interval, laneAt, slide, turn } from '../src/range/drills.js';
+import { clayAt, clayDistance, countdown, duelWindow, duration, interval, laneAt, requiredRing, slide, turn } from '../src/range/drills.js';
 
 test('each Poligon paper scores the same at all three distances', () => {
   lanes.forEach(([x, y, d], i) => {
@@ -68,7 +68,7 @@ test('guests reject forged and malformed range states', () => {
   join('a');
   const guest = join('b');
   const state = { type: 'poligon', op: 'state', round: 'reset', mode: 'practice', time: 10, seq: 1,
-    holes: [], records: [['c', [50, 5]]] };
+    holes: [], records: [['c', [50, 5]]], broken: -1, duel: null, stats: [] };
   guest.receive('c', state);
   guest.receive('a', { ...state, mode: 'invalid' });
   guest.receive('a', { ...state, time: NaN });
@@ -170,4 +170,130 @@ test('a solo time trial only advances while playing', () => {
   assert.equal(solo.elapsed(), 250);
   solo.fire([0, 0]);
   assert.deepEqual(solo.records.get('local'), [10, 1]);
+});
+
+function bull(wave) {
+  const [x, y, d] = lanes[laneAt(wave)];
+  return [x / d, (y - eye) / d];
+}
+
+test('combos are per shooter, cap at 4× and survive a late join before a miss', () => {
+  let ms = 0;
+  const join = room(() => ms), owner = join('a'), guest = join('b');
+  for (let i = 1; i <= 10; i++) {
+    ms += 200;
+    guest.game.fire([0, 0]);
+  }
+  assert.deepEqual(owner.game.records.get('b'), [250, 10]);
+  owner.game.fire([0, 0]);
+  assert.deepEqual(guest.game.records.get('a'), [10, 1]);
+  const late = join('c');
+  assert.deepEqual(late.game.stats, owner.game.stats);
+  ms += 200;
+  guest.game.fire([0, 0.25]);
+  assert.equal(guest.game.streak, 0);
+  assert.equal(late.game.stats.get('b').best, 10);
+  ms += 200;
+  guest.game.fire([0, 0]);
+  assert.deepEqual(late.game.records.get('b'), [260, 12]);
+});
+
+test('only the first hit shatters a clay, including for a late joiner', () => {
+  let ms = 0;
+  const join = room(() => ms), owner = join('a'), guest = join('b');
+  owner.game.restart('clay');
+  ms = countdown + interval('clay') / 2;
+  guest.game.fire([0, 0]);
+  owner.game.fire([0, 0]);
+  assert.equal(owner.game.broken, 0);
+  assert.deepEqual(owner.game.records.get('b'), [10, 1]);
+  assert.ok(!owner.game.records.has('a'));
+  const late = join('c');
+  assert.equal(late.game.live, false);
+  assert.equal(late.events.length, 0);
+  ms += interval('clay');
+  assert.ok(late.game.live);
+  const disc = clayAt(ms - countdown);
+  late.game.fire([disc.x / clayDistance, (disc.y - eye) / clayDistance]);
+  assert.equal(guest.game.broken, 1);
+  assert.deepEqual(owner.game.records, guest.game.records);
+  ms = countdown + 10 * interval('clay');
+  assert.ok(!guest.game.live);
+});
+
+test('precision grants a single shot, raises the ring threshold and resets skipped streaks', () => {
+  let ms = 0;
+  const join = room(() => ms), owner = join('a'), guest = join('b');
+  owner.game.restart('precision');
+  const period = interval('precision');
+  ms = countdown + 500;
+  guest.game.fire([0, 0]);
+  ms += 300;
+  guest.game.fire([0, 0]);
+  assert.deepEqual(owner.game.records.get('b'), [10, 1]);
+  ms += 2 * period;
+  guest.game.fire(bull(2));
+  assert.equal(guest.game.streak, 1);
+  assert.equal(requiredRing(0), 6);
+  assert.equal(requiredRing(9), 10);
+  ms = countdown + 9 * period + 600;
+  const [x, y] = bull(9);
+  guest.game.fire([x + 0.06 / lanes[laneAt(9)][2], y]);
+  assert.equal(guest.events.at(-1)[1].ring, 9);
+  assert.equal(guest.game.streak, 0);
+  assert.deepEqual(owner.game.records.get('b'), [20, 3]);
+  ms = countdown + 10 * period;
+  assert.ok(!owner.game.live);
+});
+
+test('duel settles raw rings, blocks extra shots and spectators, and stops at elimination', () => {
+  let ms = 0;
+  const join = room(() => ms), owner = join('a');
+  owner.game.restart('duel');
+  assert.equal(owner.game.mode, 'practice');
+  const guest = join('b');
+  owner.game.restart('duel');
+  const period = interval('duel');
+  ms = countdown + 500;
+  owner.game.fire(bull(0));
+  guest.game.fire(bull(0));
+  ms += 200;
+  guest.game.fire(bull(0));
+  assert.deepEqual(owner.game.records.get('b'), [10, 1]);
+  ms = countdown + duelWindow;
+  owner.game.advance();
+  assert.deepEqual(guest.game.duel.lives, [3, 3]);
+  assert.equal(owner.game.live, false);
+  const viewer = join('c');
+  for (let wave = 1; wave <= 3; wave++) {
+    ms = countdown + wave * period + 500;
+    viewer.game.fire(bull(wave));
+    owner.game.fire(bull(wave));
+    if (wave < 3) guest.game.fire([0, 0.25]);
+    ms = countdown + wave * period + duelWindow;
+    owner.game.advance();
+    assert.deepEqual(guest.game.duel.lives, [3, 3 - wave]);
+    assert.deepEqual(viewer.game.duel, owner.game.duel);
+  }
+  assert.equal(owner.game.winner, 'a');
+  assert.equal(guest.game.winner, 'a');
+  assert.equal(owner.game.records.has('c'), false);
+  ms += period;
+  assert.equal(guest.game.live, false);
+  owner.game.restart();
+  assert.equal(guest.game.winner, undefined);
+  assert.deepEqual(guest.game.duel.lives, [3, 3]);
+  assert.equal(guest.game.records.size, 0);
+});
+
+test('a duel forfeit ends the contest and a rematch needs an active guest', () => {
+  const join = room(), owner = join('a'), guest = join('b');
+  owner.game.restart('duel');
+  guest.game.leave();
+  assert.equal(owner.game.winner, 'a');
+  assert.equal(owner.game.canDuel, false);
+  owner.game.restart('duel');
+  assert.equal(owner.game.winner, 'a');
+  owner.game.restart('practice');
+  assert.equal(owner.game.live, true);
 });

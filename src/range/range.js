@@ -5,7 +5,8 @@ import { showRoster, suitColor } from '../game/roster.js';
 import { buildHall, surface } from './hall.js';
 import { equipment } from './equipment.js';
 import { rangeMatch, eye, height, lanes, magazine } from './match.js';
-import { laneAt, playable, slide, turn, waveAt } from './drills.js';
+import { laneAt, oneShot, playable, slide, turn, waveAt } from './drills.js';
+import { challenges } from './challenges.js';
 import { rangeControls } from './controls.js';
 import './range.css';
 
@@ -110,6 +111,7 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(54, 1, 0.05, 45);
   camera.position.y = eye;
   const targets = buildHall(scene), holes = paperHoles(targets), drawGear = equipment();
+  const extras = challenges(scene, targets);
   holes.clear();
   const sound = reports(audio);
   const lastHit = targets.map(() => -10);
@@ -130,7 +132,7 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
       <dt>Zoom</dt><dd>Hold Shift or right click</dd>
       <dt>Shoot</dt><dd>Click or Enter</dd>
       <dt>Reload</dt><dd>R</dd>
-      <dt>Drill</dt><dd>1–4 (owner)</dd>
+      <dt>Drill</dt><dd>1–7 (owner)</dd>
       <dt>Pause</dt><dd>Esc</dd>
       <dt>Toggle FPS</dt><dd>P</dd>
     </dl>
@@ -139,12 +141,15 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
       <dt>Zoom</dt><dd>Hold Aim</dd>
       <dt>Shoot</dt><dd>Tap Fire</dd>
     </dl>
-    <p>Each ring adds one point toward the centre. A bullseye earns 10.
-    Follow the lane number for pop-ups. Time trial lasts 30 seconds.${app ? ' The room clock keeps running while paused.' : ''}</p>`;
+    <p>Hit 3, 6 or 9 in a row for 2×, 3× or 4× points. A miss resets your combo.
+    In Precision, hit the green zone with one shot. In Clays, the first hit breaks the disc.</p>
+    <p>Duel pairs the owner with the first guest in Poligon. One shot each in six seconds.
+    The lower ring loses a life. Ties are safe. Last player standing wins.
+    ${app ? 'The room clock keeps running while paused.' : ''}</p>`;
   const hud = document.createElement('div');
   hud.className = 'range-hud';
   hud.innerHTML = `
-    <div class="range-board"><span>Score <b>0</b></span><span>Shots <b>0</b></span><span>Ammo <b>12</b></span></div>
+    <div class="range-board"><span>Score <b>0</b></span><span>Shots <b>0</b></span><span>Ammo <b>12</b></span><span>Combo <b class="range-combo">1×</b></span></div>
     <i class="range-sight"></i><strong class="range-feedback"></strong>
     <p class="range-hint"></p>
     <div class="range-touch">
@@ -169,7 +174,8 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
         if (!row) return;
         const [score, attempts] = match.records.get(id) ?? [0, 0];
         row.lastElementChild.textContent = (id === match.me ? 'You · ' : '') +
-          (role === 'OWNER' ? 'Owner' : 'Guest') + ' · ' + score + ' pts / ' + attempts;
+          (role === 'OWNER' ? 'Owner' : 'Guest') + ' · ' + score + ' pts / ' + attempts +
+          (match.duel?.players.includes(id) ? ' · ' + match.duel.lives[match.duel.players.indexOf(id)] + ' lives' : '');
       });
     }
   }
@@ -200,12 +206,14 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
       lastHit.fill(-10);
       ammo = magazine;
       holes.clear();
+      extras.clear();
       for (const peer of peers.values()) peer.dot.remove();
       peers.clear();
       feedback.textContent = '';
       hint.hidden = false;
     },
-    impact(id, hit, restored, wave) {
+    impact(id, hit, restored, wave, factor) {
+      if (hit.disc && !restored) extras.breakClay(hit.disc, now());
       if (hit.lane >= 0 && wave === waveAt(match.mode, match.elapsed())) {
         changePaper(wave);
         holes.add(hit);
@@ -215,7 +223,9 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
       if (id === match.me) {
         hitAt = now();
         const pts = hit.points;
-        feedback.textContent = pts === 10 ? '+10  Bullseye' : pts ? '+' + pts : 'Miss';
+        const label = hit.disc ? ' Clay' : pts === 10 ? ' Bullseye' : '';
+        feedback.textContent = pts ? '+' + pts * factor + label + (factor > 1 ? ' · ' + factor + '×' : '') :
+          hit.ring ? 'Outside zone' : 'Miss';
         if (pts === 10 && running()) sound('bull');
       } else if (running()) sound('remote');
       board();
@@ -242,6 +252,7 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
   }
   const controls = rangeControls(game, hud, match, pause);
   match.start();
+  if (app) addEventListener('pagehide', () => match.leave());
   restart.onclick = () => {
     match.restart();
     pause.resume(true);
@@ -388,19 +399,20 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
     move(speed * (down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft')),
       speed * (down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown')));
     controls.tick(time, x);
-    if (trigger || keys.has('Enter')) fire();
+    if (!oneShot(mode) && (trigger || keys.has('Enter'))) fire();
     if (running() && app) match.aim(t * 1000, [x, y]);
     camera.lookAt(x, eye + y, -1);
     camera.fov = 54 - zoom * 26;
     camera.updateProjectionMatrix();
     targets.forEach((target, i) => {
-      target.visible = live && (wave < 0 || i === laneAt(wave));
+      target.visible = live && !match.winner && mode !== 'clay' && (wave < 0 || i === laneAt(wave));
       if (!target.visible) return;
       target.position.x = lanes[i][0] + (mode === 'moving' ? slide(i, time) : 0);
       target.rotation.y = wave < 0 ? 0 : turn(mode, time);
       const age = t - lastHit[i];
       target.rotation.x = age < 1 ? Math.sin(age * 23) * Math.exp(-age * 6) * 0.1 : 0;
     });
+    extras.draw(mode, time, wave, live, match.broken, t);
     renderer.clear();
     renderer.render(scene, camera);
     drawGear(renderer, camera.aspect, zoom, t - lastShot, reloadAt ? (t - reloadAt) / loadTime : 0);
@@ -419,6 +431,7 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
   }
   render(now(), 0);
   renderer.setAnimationLoop(() => {
+    match.advance();
     if (!running()) {
       previous = undefined;
       return;
