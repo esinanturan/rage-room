@@ -9,7 +9,7 @@ import { decodeBlock } from '../src/game/mesh-codec.js';
 import { prepareApartment } from '../scripts/prepare.mjs';
 import { gunzipSync } from 'node:zlib';
 import * as T from 'three';
-import { openBlock, packRigidSurfaces, readPackedGeometry, surfaceChannel } from '../src/game/packed-geometry.js';
+import { openBlock, packRigidSurfaces, readPackedGeometry, resealBrick, surfaceChannel } from '../src/game/packed-geometry.js';
 import { fracturePiece } from '../src/physics/breakup.js';
 
 async function loadPair() {
@@ -160,6 +160,30 @@ test('a first ray through plaster hits the original textured brick and the opene
   assert.deepEqual(position.array, source.attributes.position.array);
   position.setZ(hit.face.a, 0.16);
   assert.equal(position.getZ(hit.face.a), Math.fround(0.16));
+
+  g.setAttribute('outside', surfaceChannel(Uint8Array, position.count, 1, true));
+  g.setAttribute('partId', surfaceChannel(Uint16Array, position.count, 1025, true));
+  const { outside, partId } = g.attributes;
+  outside.setX(0, 0);
+  partId.setX(0, 3);
+  let disposed = 0;
+  g.addEventListener('dispose', () => { disposed++; });
+  resealBrick(g);
+  resealBrick(g);
+  assert.equal(disposed, 1, 'untouched masonry needs no additional disposal');
+  for (const attribute of [position.data, g.index, outside, partId])
+    assert.ok(Object.getOwnPropertyDescriptor(attribute, 'array').get);
+  assert.deepEqual(g.boundingBox, source.boundingBox);
+  const reopened = ray.intersectObject(new T.Mesh(g), false)[0];
+  assert.deepEqual(reopened.point, expected.point);
+  assert.deepEqual(reopened.normal, expected.normal);
+  assert.deepEqual(reopened.uv, expected.uv);
+  assert.deepEqual(position.array, source.attributes.position.array);
+  assert.deepEqual(g.index.array, source.index.array);
+  assert.equal(outside.getX(0), 1);
+  assert.equal(partId.getX(0), 1025);
+  resealBrick(g);
+  assert.equal(disposed, 2);
 });
 
 test('the prepared room keeps every triangle, shard parent and UV byte across archive boundaries', packed, async () => {

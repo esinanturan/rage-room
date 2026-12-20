@@ -28,6 +28,23 @@ test('a grazing ray through a hole keeps the inclusive reach and stable order of
   assert.equal(nearest([first, second]).object, second);
 });
 
+test('a completed pick releases the scratch intersections while preserving the hit', () => {
+  const mesh = surface(new T.PlaneGeometry().translate(0, 0, -1));
+  const ray = new T.Raycaster(new T.Vector3(), new T.Vector3(0, 0, -1));
+  const cast = ray.intersectObject.bind(ray);
+  let scratch;
+  ray.intersectObject = (object, recursive, hits) => {
+    scratch = hits;
+    return cast(object, recursive, hits);
+  };
+  const nearest = nearestSurface(ray);
+  const hit = nearest([mesh]);
+  assert.equal(scratch.length, 0);
+  assert.equal(nearest([]), undefined);
+  assert.equal(hit.object, mesh);
+  assert.equal(hit.distance, 1);
+});
+
 test('oblique picks follow parent motion, changing geometry and undo without stale bounds', () => {
   const mesh = surface(new T.PlaneGeometry().translate(3, 0, -2)),
     parent = new T.Group();

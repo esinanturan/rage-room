@@ -239,7 +239,7 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
     structure.restore(state.physics);
     if (state === empty) marks.spray.clear();
     else if (state.paint) marks.spray.undo(state.paint);
-    room.clearMarks();
+    room.clearMarks(state === empty);
     stages.clear();
     hits.length = state.count;
     strokes = state.strokes;

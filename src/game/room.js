@@ -20,7 +20,7 @@ import { edgeFill } from '../render/reveal.js';
 import { scanNormals } from '../render/scan-normals.js';
 import { finishBatches } from '../render/finish-batches.js';
 import { isIdentity } from '../render/surface-bounds.js';
-import { surfaceChannel } from './packed-geometry.js';
+import { resealBrick, surfaceChannel } from './packed-geometry.js';
 
 // Photo ID, surface class, piece ID and optical depth in depthStep units. A release removes its own
 // pixels from the plate, not a screen-space rectangle around the collision.
@@ -1428,7 +1428,7 @@ export async function buildRoom({
     if (whole) compressed.add(compressPadding(whole.geometry, whole.matrix, hit, 'wholeIndent'));
     compressed.add(compressPadding(part.mesh.geometry, part.fit, hit, 'indent'));
   }
-  function clearMarks() {
+  function clearMarks(restart = false) {
     marked = true;
     marks.clear();
     dents.clear();
@@ -1440,6 +1440,7 @@ export async function buildRoom({
     brittle?.clear();
     for (const brick of exposed) brick.mesh.visible = false;
     exposed.clear();
+    if (restart) for (const brick of courses) resealBrick(brick.mesh.geometry);
     for (const bed of chippedBeds) if (bed.parent) resetMortar(bed);
     chippedBeds.clear();
     for (const attr of compressed) {

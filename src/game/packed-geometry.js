@@ -90,20 +90,26 @@ export function openBlock(entry, compressed, rows) {
   return encoded ? decodeBlock(bytes, length, rows, entry.firstRow) : bytes.buffer;
 }
 
+// Keep the loader only as long as the corresponding attribute is alive.
+// Reads after the first one still go straight to the normal typed array.
+const opened = new WeakMap();
+function unpack(target, array, load) {
+  opened.set(target, load);
+  Object.defineProperty(target, 'array', { configurable: true, value: array, writable: true });
+}
+
 // Hidden masonry has over a million vertices. Its two uniform channels
 // only need storage when a tool or the renderer actually touches them.
 export function surfaceChannel(Type, count, value, sealed) {
   if (!sealed) return new T.BufferAttribute(new Type(count).fill(value), 1);
   const attribute = new T.BufferAttribute(undefined, 1);
   attribute.count = count;
-  Object.defineProperty(attribute, 'array', {
-    configurable: true,
-    get() {
-      const array = new Type(count).fill(value);
-      Object.defineProperty(this, 'array', { value: array, writable: true });
-      return array;
-    },
-  });
+  function open() {
+    const array = new Type(count).fill(value);
+    unpack(this, array, open);
+    return array;
+  }
+  Object.defineProperty(attribute, 'array', { configurable: true, get: open });
   return attribute;
 }
 
@@ -120,8 +126,8 @@ function sealedBrick(entry, compressed) {
     const buffer = openBlock(entry, compressed, [entry]);
     const faces = new Uint32Array(buffer, 32 * vertices, indices);
     const narrow = vertices <= 65535 || !faces.some((i) => i >= 65535);
-    Object.defineProperty(stream, 'array', { value: new Float32Array(buffer, 0, 8 * vertices), writable: true });
-    Object.defineProperty(index, 'array', { value: narrow ? new Uint16Array(faces) : faces, writable: true });
+    unpack(stream, new Float32Array(buffer, 0, 8 * vertices), open);
+    unpack(index, narrow ? new Uint16Array(faces) : faces, open);
     return this.array;
   }
   for (const target of [stream, index]) Object.defineProperty(target, 'array', { configurable: true, get: open });
@@ -131,6 +137,24 @@ function sealedBrick(entry, compressed) {
   g.setIndex(index);
   g.boundingBox = new T.Box3().setFromArray(bounds);
   return g;
+}
+
+// Picking alone can open a brick without ever adding it to the visible
+// courses. Dispose uploaded buffers before dropping their CPU storage.
+export function resealBrick(g) {
+  const { position, outside, partId } = g.attributes;
+  let released = false;
+  for (const target of [position.data, g.index, outside, partId]) {
+    const load = opened.get(target);
+    if (!load) continue;
+    if (!released) {
+      g.dispose();
+      g.boundingSphere = null;
+      released = true;
+    }
+    Object.defineProperty(target, 'array', { configurable: true, get: load });
+    opened.delete(target);
+  }
 }
 
 // Prepared surface packs are contiguous. Consume the inflater a mesh at a

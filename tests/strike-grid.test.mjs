@@ -138,6 +138,7 @@ test('apartment strike headers fit a 4096-wide GPU and still share one hit betwe
   globalThis.document = { createElement: () => ({ getContext: () => ({ clearRect() {} }) }) };
   t.after(() => { delete globalThis.document; });
   const marks = createMarks(1, 1, null, new Array(3231), { getContext: () => ({}) });
+  assert.equal(marks.texture, null);
   const { data, width, height } = marks.localHits.value.image;
   assert.equal(width, 3232);
   assert.equal(height, 6);

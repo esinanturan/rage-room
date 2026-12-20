@@ -373,8 +373,7 @@ function dent(ctx, rng, s) {
 }
 
 // Raster is calibrated to the rest pose. Keep stamps inside the struck material on the struck object.
-export function createMarks(w, h, evidence, parts, renderer) {
-  const gl = renderer.getContext();
+function photoCanvas(w, h) {
   const atlas = document.createElement('canvas');
   atlas.width = w;
   atlas.height = h;
@@ -387,6 +386,14 @@ export function createMarks(w, h, evidence, parts, renderer) {
   texture.generateMipmaps = false;
   texture.minFilter = T.LinearFilter;
   texture.flipY = false;
+  return { dst, stamp, c, texture };
+}
+
+export function createMarks(w, h, evidence, parts, renderer) {
+  const gl = renderer.getContext();
+  // The apartment records all damage in surface coordinates. Even clearing
+  // an unused full-size photo canvas on restart can allocate its backing.
+  const { dst, stamp, c, texture = null } = evidence ? photoCanvas(w, h) : {};
   // Rows 0 and 1 index parts and intact objects separately. Keeping the
   // physical width at one slot per part fits a 4096-wide GPU (3232 slots).
   // Each strike stores position/radius, normal/material and a link in each list.
@@ -662,8 +669,10 @@ export function createMarks(w, h, evidence, parts, renderer) {
   function clear() {
     gridDirty = false;
     indexed = gridTexels = 0;
-    dst.clearRect(0, 0, w, h);
-    texture.needsUpdate = true;
+    if (texture) {
+      dst.clearRect(0, 0, w, h);
+      texture.needsUpdate = true;
+    }
     if (sideDamage.value) {
       // Keep the immutable part bounds, but release excess strike rows.
       if (field.length > baseLength) {

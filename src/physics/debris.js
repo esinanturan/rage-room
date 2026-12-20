@@ -678,6 +678,7 @@ export async function debris(scene, box, returnWall, optics, windows = []) {
     return n;
   }
   function restore(saved) {
+    contacts.clear();
     world.free();
     world = R.World.restoreSnapshot(saved.physics);
     bodies = saved.bodies.slice();

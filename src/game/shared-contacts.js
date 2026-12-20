@@ -48,7 +48,9 @@ export function sharedContacts(room, camera, regions, { strike, paint, door }) {
       if (room.landing?.canUse(eye)) return { tool, open: room.landing.nextOpen() };
       return;
     }
-    const h = localHit ?? picker.at(0.5, 0.5, 'walk');
+    // Apply the same reach limit as the local reticle before raycasting.
+    // A miss from another player must not unpack distant hidden masonry.
+    const h = localHit ?? picker.at(0.5, 0.5, 'walk', true);
     if (!h?.localPoint || !h.localNormal) return;
     return {
       pose: [...pose],

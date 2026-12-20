@@ -84,6 +84,10 @@ export function nearestSurface(ray) {
           : ray.intersectObject(mesh, false, hits)[0];
       if (hit && (!front || hit.distance < front.distance)) front = hit;
     }
+    // The owner's remote picker may not run again after a restart. Reuse
+    // the scratch records without keeping any old fragments reachable.
+    for (const c of candidates) c.mesh = null;
+    hits.length = 0;
     return front;
   };
 }
@@ -300,6 +304,7 @@ export function createPicker(room, camera, regions) {
       if (!row.mesh.visible) continue;
       keyHits.length = 0;
       const front = ray.intersectObject(row.mesh, false, keyHits)[0];
+      keyHits.length = 0;
       if (front && (!contact || front.distance < contact.distance)) {
         contact = front;
         key = row.instances[front.instanceId];

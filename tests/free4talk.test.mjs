@@ -248,6 +248,11 @@ test('the owner picks a reachable surface and replicates a cut and paint from an
   const raycast = mesh.raycast;
   mesh.raycast = () => assert.fail('the owner already picked this contact');
   assert.deepEqual(contacts.resolve(input, localHit), action);
+  // The owner shouldn't unpack a distant mesh just to reject it later.
+  room.scenery = [];
+  mesh.geometry.computeBoundingBox();
+  assert.equal(contacts.resolve({ ...input, pose: [0, 0, 2, 0, 0, 0, 1] }), undefined);
+  delete room.scenery;
   mesh.raycast = raycast;
   assert.equal(contacts.resolve({ ...input, pose: [0, 0, 2, 0, 0, 0, 1] }), undefined);
   assert.equal(contacts.resolve({ ...input, cap: 999 }), undefined);
