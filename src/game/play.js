@@ -128,7 +128,7 @@ export async function play(data, { qa, audio, pause, app }) {
   if (equipment) packRigidSurfaces(room.parts);
   const walls = equipment ? room.parts.filter((p) => p?.role === 'wall') : [];
   const sight = equipment ? apartmentSight(room.parts, data.room.studio.model, room.scenery) : null;
-  const crew = app && createCrew(scene, camera);
+  const crew = app && createCrew(scene, camera, data.room.studio?.view);
   let shared, pass = 0;
   const readPose = () => cameraPose(camera);
   let aimPoint;

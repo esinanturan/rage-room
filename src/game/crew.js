@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { validPose } from './shared-contacts.js';
+import { crewGear } from '../render/crew-gear.js';
 import { equip } from './crew-tools.js';
 import { makeRig, animateRig, pulseDuration } from './crew-rig.js';
 import { swingTiming } from '../render/swing.js';
@@ -51,22 +52,21 @@ export function showRoster(app, pause, list) {
 }
 
 // Work suits are visual only. Keep them out of the picker's surface list.
-export function createCrew(scene, camera) {
+export function createCrew(scene, camera, view = []) {
   const players = new Map();
-  // Use a low-poly profile for all the rounded pieces. Only the visor
-  // needs a physically based material.
+  // All visors and held tools share one physical material.
   const box = new T.BoxGeometry(),
     capsule = new T.LatheGeometry(
       [[0, -1], [0.37, -0.88], [0.49, -0.51], [0.5, 0.52], [0.4, 0.87], [0, 1]]
         .map(([r, y]) => new T.Vector2(r, y)), 8,
     );
-  const visor = new T.MeshStandardMaterial({ color: 0x75cedb, metalness: 0.55, roughness: 0.18 });
+  const gear = crewGear(view, capsule);
+  scene.add(gear.mesh);
   const beacon = new T.MeshBasicMaterial();
   const cloth = new T.MeshLambertMaterial();
   const batches = [
     { geometry: capsule, material: cloth },
     { geometry: box, material: cloth },
-    { geometry: capsule, material: visor },
     { geometry: new T.SphereGeometry(0.5, 8, 5), material: beacon },
   ];
   let dirty = false,
@@ -103,7 +103,7 @@ export function createCrew(scene, camera) {
     transform = new T.Matrix4(),
     corner = new T.Vector4(),
     pixel = new T.Vector2();
-  function include({ root, parts }) {
+  function include({ root, parts, wrist, model }) {
     bounds.center.setFromMatrixPosition(root.matrixWorld);
     bounds.center.y -= 0.64;
     const bodyVisible = front.intersectsSphere(bounds);
@@ -114,13 +114,20 @@ export function createCrew(scene, camera) {
         if (!front.intersectsSphere(markBounds)) continue;
       } else if (!bodyVisible) continue;
       transform.multiplyMatrices(clip, parent.matrixWorld).multiply(local);
-      const h = batch.geometry === capsule ? 1 : 0.5;
-      for (let i = 0; i < 8; i++) {
-        corner.set(i & 1 ? 0.5 : -0.5, i & 2 ? h : -h, i & 4 ? 0.5 : -0.5, 1).applyMatrix4(transform);
-        // A bound straddling the eye cannot be projected conservatively.
-        if (corner.w <= 0) return false;
-        damage.expandByPoint(pixel.set(corner.x / corner.w, corner.y / corner.w));
-      }
+      if (!project(batch === gear || batch.geometry === capsule ? 1 : 0.5)) return false;
+    }
+    if (bodyVisible && model) {
+      transform.multiplyMatrices(clip, wrist.matrixWorld).multiply(model.bounds);
+      return project(0.5);
+    }
+    return true;
+  }
+  function project(h) {
+    for (let i = 0; i < 8; i++) {
+      corner.set(i & 1 ? 0.5 : -0.5, i & 2 ? h : -h, i & 4 ? 0.5 : -0.5, 1).applyMatrix4(transform);
+      // A bound straddling the eye cannot be projected conservatively.
+      if (corner.w <= 0) return false;
+      damage.expandByPoint(pixel.set(corner.x / corner.w, corner.y / corner.w));
     }
     return true;
   }
@@ -187,6 +194,10 @@ export function createCrew(scene, camera) {
         marks.union(markBounds);
       }
       for (const { parent, local, color, batch } of parts) {
+        if (batch === gear) {
+          gear.visor(matrix.multiplyMatrices(parent.matrixWorld, local));
+          continue;
+        }
         const mesh = batch.mesh;
         if (!moved && !colorsChanged) {
           mesh.count++;
@@ -195,7 +206,9 @@ export function createCrew(scene, camera) {
         if (colorsChanged && color) mesh.setColorAt(mesh.count, color);
         mesh.setMatrixAt(mesh.count++, matrix.multiplyMatrices(parent.matrixWorld, local));
       }
+      gear.draw(p);
     }
+    gear.finish(suits);
     for (const { mesh } of batches) {
       if (!mesh) continue;
       mesh.boundingSphere.copy(mesh.material === beacon ? marks : suits);
@@ -215,18 +228,18 @@ export function createCrew(scene, camera) {
     root.visible = false;
     root.position.copy(pos);
     function part(parent, material, x, y, z, w, h, d, rounded = false, tilt = 0) {
-      const batch = batches[material === visor ? 2 : rounded ? 0 : 1];
+      const batch = material === gear ? gear : batches[rounded ? 0 : 1];
       const local = new T.Matrix4().makeScale(w, rounded ? h / 2 : h, d).setPosition(x, y, z);
       if (tilt) local.makeRotationX(tilt).scale(new T.Vector3(w, h, d)).setPosition(x, y, z);
       parts.push({ parent, local, color: material.isColor ? material : null, batch });
     }
     function marker(parent, color, w, h, d) {
-      parts.push({ parent, local: new T.Matrix4().makeScale(w, h, d), color, batch: batches[3] });
+      parts.push({ parent, local: new T.Matrix4().makeScale(w, h, d), color, batch: batches[2] });
     }
-    const rig = makeRig(root, suit, part, visor, marker);
+    const rig = makeRig(root, suit, part, gear, marker);
     for (const batch of batches) batch.perSuit ??= parts.filter((part) => part.batch === batch).length;
     return {
-      ...rig, root, parts, pos, part, bodyCount: parts.length,
+      ...rig, root, parts, pos, models: gear.models, phaseTime: 0,
       yaw: 0, pitch: 0, phase: 0, swing: 0, stride: 0, power: 0, active: false,
     };
   }
@@ -290,13 +303,7 @@ export function createCrew(scene, camera) {
           continue;
         }
         const { root, pos } = p;
-        if (p.equipped) {
-          // The previous silhouette has a different set of pieces. Invalidate
-          // the crop and re-pack colours for players following this one.
-          for (const batch of batches)
-            batch.perSuit = Math.max(batch.perSuit, p.parts.filter((part) => part.batch === batch).length);
-          colorsChanged = removed = true;
-        }
+        if (p.equipped) removed = true; // The previous tool has different bounds.
         if (now - p.seen > 1400) p.active = false;
         const distance = root.position.distanceTo(pos);
         const yaw = T.MathUtils.euclideanModulo(p.yaw - root.rotation.y + Math.PI, 2 * Math.PI) - Math.PI;
@@ -335,6 +342,7 @@ export function createCrew(scene, camera) {
         p.stride += k * (Math.min(1, walked / Math.max(0.001, dt * 1.6)) - p.stride);
         p.swing = Math.max(0, p.swing - dt);
         p.power = p.motor && p.active ? Math.min(1, p.power + dt * 6) : Math.max(0, p.power - dt * 4);
+        if (p.motor) p.phaseTime = p.power ? p.phaseTime + dt * p.power : 0;
         p.pulse = Math.max(0, p.pulse - dt);
         if (visible) animateRig(p, now);
         changed ||= inView(p);

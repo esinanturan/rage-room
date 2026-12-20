@@ -240,6 +240,7 @@ function drill(kit, root, finishes) {
     round('Grip', iron, 32 * Math.cos(a), 80 + 32 * Math.sin(a), -99, 1.4, i % 3 ? 11 : 19, 'z', 6);
   }
   const rotor = new T.Group();
+  rotor.name = 'drill-rotor';
   rotor.position.set(0, 80, 0);
   root.add(rotor);
   const chuck = batch(rotor, finishes);
@@ -534,14 +535,15 @@ function aerosol() {
 
 // Print directly on the curved steel, with the UV seam at the back. The
 // artwork changes only when a selection is applied, never during a stroke.
-function canLabel(stock) {
+function canLabel(stock, mask) {
   if (typeof document === 'undefined') return;
   const canvas = document.createElement('canvas');
-  canvas.width = 768;
-  canvas.height = 704;
+  canvas.width = mask ? 384 : 768;
+  canvas.height = mask ? 352 : 704;
   const ctx = canvas.getContext('2d', { alpha: false }),
     mark = new Path2D(falMark);
   const label = new T.CanvasTexture(canvas);
+  if (mask) ctx.scale(0.5, 0.5);
   label.colorSpace = T.SRGBColorSpace;
   label.anisotropy = 4;
   stock.map = label;
@@ -552,7 +554,9 @@ function canLabel(stock) {
     const dark = '#181821',
       paper = '#fcfaf7',
       ink = r * 0.21 + g * 0.72 + b * 0.07 > 148 ? dark : paper;
-    ctx.fillStyle = hex;
+    // For the shared crew label, red marks the replaceable paint. The
+    // black band and white artwork stay neutral for every player's tint.
+    ctx.fillStyle = mask ? '#ff0000' : hex;
     ctx.fillRect(0, 0, 768, 704);
     // A black label, narrow registration bands and a cut-paper fan in the
     // selected ink. Keep the mark clear of the thumb and bottom crimp.
@@ -587,7 +591,7 @@ function canLabel(stock) {
   };
 }
 
-function spray({ add, round }, root, finishes) {
+function spray({ add, round }, root, finishes, remote) {
   root.position.set(-0.06, 0.04, -0.028);
   root.scale.set(0.0011, 0.001, 0.0011);
   // Rolled seams catch a much narrower reflection than the painted steel.
@@ -602,10 +606,10 @@ function spray({ add, round }, root, finishes) {
       [0, 47],
     ],
     64,
-  ).rotateY(0.11 - Math.PI);
+  ).rotateY((remote ? 1.02 : 0.11) - Math.PI);
   const { uv, position } = body.attributes;
   for (let i = 0; i < uv.count; i++) uv.setY(i, (position.getY(i) + 102) / 149);
-  const print = canLabel(finishes('Lacquer'));
+  const print = canLabel(finishes('Lacquer'), remote);
   add('Lacquer', chrome, body);
   for (const y of [-101, 46]) {
     add(
@@ -672,7 +676,11 @@ function spray({ add, round }, root, finishes) {
   cap.add(insert);
   insert.position.set(0, 78 + 4 * dy, -9 + 4 * dz);
   insert.rotation.x = pitch - halfPi;
-  cap.rotation.y = 0.76;
+  cap.rotation.y = remote ? 0 : 0.76;
+  if (remote) {
+    print?.(standardSpray);
+    return { point: [0, 78 + 5 * dy, -9 + 5 * dz], pitch };
+  }
   const mist = aerosol(),
     outlet = new T.Object3D(),
     jet = mist.material.uniforms;
@@ -723,7 +731,7 @@ function spray({ add, round }, root, finishes) {
   };
 }
 
-export function handTools(native) {
+export function handTools(native, remote = false) {
   const catalog = { mallet, pry, drill, saw, spray },
     models = new Map(),
     palette = new Map();
@@ -731,6 +739,7 @@ export function handTools(native) {
     if (!palette.has(kind)) {
       const source = native.get(kind === 'Guide' ? 'Alloy' : kind === 'Lacquer' ? 'Enamel' : kind);
       const mat = source ? source.clone() : new T.MeshStandardMaterial();
+      mat.name = kind;
       if (source) {
         mat.onBeforeCompile = source.onBeforeCompile;
         mat.defines = { ...source.defines };
@@ -759,7 +768,7 @@ export function handTools(native) {
       root.position.copy(socket);
       root.scale.setScalar(0.001);
       const kit = batch(root, finishes);
-      const { point, drive, plume, button, configure } = catalog[id](kit, root, finishes);
+      const { point, drive, plume, button, configure, pitch } = catalog[id](kit, root, finishes, remote);
       kit.flush();
       const tip = new T.Vector3(...point).multiply(root.scale).add(root.position);
       const actuate = button
@@ -768,7 +777,7 @@ export function handTools(native) {
             drive(time);
           }
         : drive;
-      models.set(id, { root, tip, drive: actuate, plume, button, configure });
+      models.set(id, { root, tip, drive: actuate, plume, button, configure, pitch });
     }
     return models.get(id);
   };

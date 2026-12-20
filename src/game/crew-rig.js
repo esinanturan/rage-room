@@ -75,8 +75,11 @@ export function makeRig(root, suit, part, visor, marker) {
     round(upper, tape, 0, -0.17, 0, 0.139, 0.036, 0.154);
     round(sleeve, dark, 0, -0.1, 0, 0.116, 0.298, 0.126);
     round(sleeve, webbing, 0, -0.204, 0, 0.112, 0.076, 0.12);
-    round(hand, glove, 0, 0, 0, 0.106, 0.126, 0.131);
-    round(hand, boot, -side * 0.041, 0.025, -0.028, 0.044, 0.065, 0.079);
+    // Keep the top and bottom of the barrel visible between the gloves.
+    round(hand, glove, side * 0.019, -0.002, 0.006, 0.084, 0.107, 0.111);
+    for (let i = 0; i < 4; i++)
+      round(hand, glove, -side * 0.009, 0.035 - 0.024 * i, -0.036, 0.105 - i * 0.005, 0.026, 0.056);
+    round(hand, boot, -side * 0.041, 0.023, 0, 0.041, 0.051, 0.083);
 
     const thigh = node(), shin = node(), foot = node();
     legs.push({ thigh, shin, foot, side });
