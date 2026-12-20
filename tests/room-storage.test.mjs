@@ -9,7 +9,7 @@ import { decodeBlock } from '../src/game/mesh-codec.js';
 import { prepareApartment } from '../scripts/prepare.mjs';
 import { gunzipSync } from 'node:zlib';
 import * as T from 'three';
-import { openBlock, packRigidSurfaces, readPackedGeometry } from '../src/game/packed-geometry.js';
+import { openBlock, packRigidSurfaces, readPackedGeometry, surfaceChannel } from '../src/game/packed-geometry.js';
 import { fracturePiece } from '../src/physics/breakup.js';
 
 async function loadPair() {
@@ -52,6 +52,45 @@ test('byte planes retain large indices, signed zero and UV bits when skipping sk
   assert.equal(attributes.normal, undefined);
   assert.deepEqual([...new Uint32Array(attributes.position.array.buffer, 0, 5)], [0x80000000, 1, 0xc0000000, 0x3fffffff, 0x40000000]);
   assert.deepEqual([...index.array], [65536, 0, 65535]);
+});
+
+test('streamed meshes span chunks, reuse scratch space and reject truncated or oversized packs', async () => {
+  const row = { file: 'flat', planes: true, vertices: 3, indices: 3 };
+  const first = Buffer.alloc(108);
+  first.writeFloatLE(2.5);
+  first.writeUInt32LE(1, 100);
+  first.writeUInt32LE(2, 104);
+  const second = Buffer.from(first);
+  second.writeFloatLE(-0.25);
+  const bytes = Buffer.concat([encodeSurface(first, row), encodeSurface(second, row)]);
+  async function load(input) {
+    const entries = [{ ...row, offset: 0 }, { ...row, offset: 108 }];
+    await readPackedGeometry(entries, (name, sealed, stream) => stream(new ReadableStream({
+      start(controller) {
+        controller.enqueue(input.subarray(0, 3));
+        controller.enqueue(input.subarray(3, 137));
+        controller.enqueue(input.subarray(137));
+        controller.close();
+      },
+    })), p => p.offset > 0);
+    return entries.map(p => p.geometry);
+  }
+  const [lit, unlit] = await load(bytes);
+  assert.equal(lit.attributes.position.getX(0), 2.5);
+  assert.equal(unlit.attributes.position.getX(0), -0.25);
+  assert.equal(unlit.attributes.normal, undefined);
+  assert.deepEqual([...lit.index.array], [0, 1, 2]);
+  await assert.rejects(load(bytes.subarray(0, -1)), /Incomplete/);
+  await assert.rejects(load(Buffer.concat([bytes, Buffer.alloc(1)])), /Oversized/);
+});
+
+test('sealed masonry defers surface storage while preserving writable part IDs', () => {
+  const attr = surfaceChannel(Uint16Array, 4, 1025, true);
+  assert.equal(attr.count, 4);
+  assert.ok(Object.getOwnPropertyDescriptor(attr, 'array').get);
+  attr.setX(1, 5);
+  assert.deepEqual(attr.array, Uint16Array.of(1025, 5, 1025, 1025));
+  assert.equal(attr.clone().getX(1), 5);
 });
 
 test('short references and full literals round-trip together across a multi-shard block', () => {

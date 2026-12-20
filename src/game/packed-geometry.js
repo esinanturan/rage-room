@@ -90,6 +90,23 @@ export function openBlock(entry, compressed, rows) {
   return encoded ? decodeBlock(bytes, length, rows, entry.firstRow) : bytes.buffer;
 }
 
+// Hidden masonry has over a million vertices. Its two uniform channels
+// only need storage when a tool or the renderer actually touches them.
+export function surfaceChannel(Type, count, value, sealed) {
+  if (!sealed) return new T.BufferAttribute(new Type(count).fill(value), 1);
+  const attribute = new T.BufferAttribute(undefined, 1);
+  attribute.count = count;
+  Object.defineProperty(attribute, 'array', {
+    configurable: true,
+    get() {
+      const array = new Type(count).fill(value);
+      Object.defineProperty(this, 'array', { value: array, writable: true });
+      return array;
+    },
+  });
+  return attribute;
+}
+
 // The first exact ray, shadow or draw restores normal writable attributes.
 // Retain the same attributes, counts and bounds throughout the transition.
 function sealedBrick(entry, compressed) {
@@ -116,6 +133,40 @@ function sealedBrick(entry, compressed) {
   return g;
 }
 
+// Prepared surface packs are contiguous. Consume the inflater a mesh at a
+// time, reusing one workspace, instead of coalescing the whole response and
+// then copying it into another ArrayBuffer. Publish only complete packs so
+// a failed cache read or network retry cannot leave half a room behind.
+async function readSurfaces(body, entries, unlit) {
+  const size = (p) => 32 * p.vertices + 4 * p.indices;
+  const bytes = new Uint8Array(entries.reduce((max, p) => Math.max(max, size(p)), 0));
+  const meshes = [];
+  let used = 0;
+  const reader = body.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      for (let i = 0; i < value.length;) {
+        const p = entries[meshes.length];
+        if (!p) throw new TypeError('Oversized surface pack');
+        const length = Math.min(value.length - i, size(p) - used);
+        bytes.set(value.subarray(i, i + length), used);
+        used += length;
+        i += length;
+        if (used === size(p)) {
+          meshes.push(geometry(bytes.buffer, 0, p.vertices, p.indices, unlit?.(p), true));
+          used = 0;
+        }
+      }
+    }
+    if (meshes.length !== entries.length) throw new TypeError('Incomplete surface pack');
+    return meshes;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export async function readPackedGeometry(source, read, unlit) {
   const { files, groups } = meshInventory(source);
   // Overlap one other transfer with decompression. Only two unpacked
@@ -123,7 +174,18 @@ export async function readPackedGeometry(source, read, unlit) {
   const queue = files.entries();
   async function next() {
     for (const [name, entries] of queue) {
-      const data = await read(name, !!entries[0].block);
+      let offset = 0;
+      const contiguous = entries.every((p) => {
+        if (!p.planes || p.block || p.offset !== offset) return false;
+        offset += p.vertices * 32 + p.indices * 4;
+        return true;
+      });
+      const stream = contiguous ? (body) => readSurfaces(body, entries, unlit) : undefined;
+      const data = await read(name, !!entries[0].block, stream);
+      if (Array.isArray(data)) {
+        entries.forEach((entry, i) => { entry.geometry = data[i]; });
+        continue;
+      }
       for (const entry of entries) {
         if (entry.block) {
           const block = new Uint8Array(data, entry.block[0], entry.block[1]);

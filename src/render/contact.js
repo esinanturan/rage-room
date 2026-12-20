@@ -346,10 +346,13 @@ export function contactLighting(renderer, camera, quality, apartment = false) {
     uniforms.smoothEdges.value = smooth;
     return true;
   }
-  function resize({ width, height, samples, contacts }) {
+  function releaseBurst() {
     selectFrame(false);
     burstFrame?.dispose();
     burstFrame = null;
+  }
+  function resize({ width, height, samples, contacts }) {
+    releaseBurst();
     frame.setSize(width, height);
     frame.samples = Math.min(samples, renderer.capabilities.maxSamples);
     mask.setSize(width / 2, height / 2);
@@ -400,6 +403,7 @@ export function contactLighting(renderer, camera, quality, apartment = false) {
       return current;
     },
     selectFrame,
+    releaseBurst,
     crop,
     prepareFrame,
     finish,

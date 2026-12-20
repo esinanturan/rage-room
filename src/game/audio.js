@@ -1,5 +1,6 @@
 import { isCloth } from '../physics/joints.js';
 import { RESONANCE_RATE, resonanceFrames, resonate } from '../physics/instruments.js';
+import { decodeRecording } from './recordings.js';
 import { createRadio } from './radio.js';
 import wearAndTear from '../../content/foyer/wear-and-tear.mp3?url&no-inline';
 import studFinder from '../../content/foyer/stud-finder.mp3?url&no-inline';
@@ -296,7 +297,7 @@ export function createAudio(button) {
   async function decode(url) {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return context.decodeAudioData(await response.arrayBuffer());
+    return decodeRecording(context, await response.arrayBuffer());
   }
 
   const stream = new Audio();

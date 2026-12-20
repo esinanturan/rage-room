@@ -91,7 +91,12 @@ test('all six tools share suit draws, follow the wrist and clear old silhouettes
     assert.equal(scene.children.length, 4);
     assert.equal(carry.length, tool === 'drill' || tool === 'saw' ? 3 : 2);
     const range = equipment(scene).getGeometryRangeAt(carry[1].id);
-    if (tool === 'axe') assert.equal(range.count, geometrySource.index.count);
+    if (tool === 'axe') {
+      assert.equal(range.count, geometrySource.index.count);
+      assert.equal(range.vertexCount, geometrySource.attributes.position.count);
+      const indices = equipment(scene).geometry.index.array.subarray(range.indexStart, range.indexStart + range.count);
+      assert.deepEqual(Array.from(indices, i => i - range.vertexStart), [...geometrySource.index.array]);
+    }
     assert.ok(range.count > 1000, 'the detailed model is present for ' + tool);
     assert.notDeepEqual(carry, prior);
     prior = carry;
@@ -113,6 +118,26 @@ test('all six tools share suit draws, follow the wrist and clear old silhouettes
   assert.notDeepEqual(colors(), before);
   crew.pose('a', pose(0, -3), '__proto__', false);
   assert.equal(crew.step(0.016), false);
+});
+
+test('the reflected axe insert shares vertices and reverses the original triangle winding', () => {
+  const geometry = new T.BoxGeometry();
+  const { scene, crew } = setup([{ role: 'gear', name: 'S_Gear2_Edge', geometry, color: [1, 1, 1] }]);
+  crew.pose('a', pose(0, -3), 'axe', false, 1);
+  crew.step(0.016);
+  crew.prepare();
+  const mesh = equipment(scene);
+  const range = mesh.getGeometryRangeAt(visibleGear(scene)[1].id);
+  const n = geometry.attributes.position.count;
+  assert.equal(range.vertexCount, 2 * n);
+  const { position } = mesh.geometry.attributes;
+  const faces = mesh.geometry.index.array;
+  for (let i = 0; i < geometry.index.count; i++) {
+    const src = range.vertexStart + geometry.index.getX(i);
+    const dst = range.indexStart + geometry.index.count + i + [0, 1, -1][i % 3];
+    assert.equal(faces[dst], src + n);
+    assert.equal(position.getX(src + n), -position.getX(src));
+  }
 });
 
 test('suit batches follow joins, motion, near-camera hiding and departures', () => {

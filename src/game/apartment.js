@@ -329,10 +329,11 @@ export async function loadApartment(colors, renderer, lifetime, cache, entered) 
   const sizes = new Map(keys.map((key) => [url(key), assetBytes[key]]));
   const total = keys.reduce((sum, key) => sum + assetBytes[key], 0);
   meter = roomDownloads(total, keys.length, batch.signal, cache, sizes);
-  function readMesh(file, sealed) {
+  function readMesh(file, sealed, readSurfaces) {
     return meter.download(url(file), (response) => {
       if (sealed || !compression) return response.arrayBuffer();
-      return new Response(response.body.pipeThrough(new DecompressionStream(compression))).arrayBuffer();
+      const body = response.body.pipeThrough(new DecompressionStream(compression));
+      return readSurfaces ? readSurfaces(body) : new Response(body).arrayBuffer();
     });
   }
   try {
@@ -593,6 +594,9 @@ export async function loadApartment(colors, renderer, lifetime, cache, entered) 
     pieces.set(slot, { geometry: g, material: finishes.get(finish) });
     if (role === 'mirror') mirror = vanityMirror(slot, b);
   }
+  // The scene and fracture groups now own their data. Long-lived material
+  // callbacks share this scope with warm(), which captured the manifest.
+  source.length = 0;
   const turned = new Set([
     'vase',
     'dish',

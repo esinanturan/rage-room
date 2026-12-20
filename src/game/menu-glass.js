@@ -487,6 +487,7 @@ export function createMenuGlass(button, video, poster) {
     stop();
     block.classList.remove('optical');
     canvas.remove();
+    crop.width = crop.height = 0;
     gl.deleteTexture(mask);
     gl.deleteTexture(ink);
     gl.deleteTexture(room);

@@ -282,6 +282,7 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
     aimPoint = undefined;
     history.clear();
     hits.length = pushes = 0;
+    contact.releaseBurst();
     restore(empty);
     input.reset();
     swing.reset();

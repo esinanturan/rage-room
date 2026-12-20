@@ -19,6 +19,18 @@ const ivory = 0xf3e9ce,
   red = 0xff3925;
 const halfPi = Math.PI / 2;
 
+// Batches require a common index layout. Keep the shared vertices of
+// cylinders and lathes, and give flat-shaded inserts a sequential index.
+export function indexToolPart(g) {
+  if (!g.index) {
+    const count = g.attributes.position.count;
+    const indices = count <= 65535 ? new Uint16Array(count) : new Uint32Array(count);
+    for (let i = 0; i < count; i++) indices[i] = i;
+    g.setIndex(new T.BufferAttribute(indices, 1));
+  }
+  return g;
+}
+
 // One draw per native finish per rigid part, irrespective of the number of
 // vents, fasteners, etc. Reuse the apartment's scratched metal and hide maps.
 function batch(parent, finishes) {
@@ -52,7 +64,7 @@ function batch(parent, finishes) {
     for (const [kind, geos] of parts) {
       parent.add(
         new T.Mesh(
-          geos.length === 1 ? geos[0] : mergeGeometries(geos.map((g) => (g.index ? g.toNonIndexed() : g))),
+          geos.length === 1 ? geos[0] : mergeGeometries(geos.map(indexToolPart)),
           finishes(kind),
         ),
       );

@@ -55,10 +55,16 @@ export function createMenuMusic(button, sound, render, signal, app) {
     } else {
       if (!context) {
         try {
-          context = new window.AudioContext();
+          // The stereo loop is recorded at 44.1 kHz. Avoid doubling its
+          // entire decoded buffer on high-rate audio devices.
+          context = new window.AudioContext({ sampleRate: 44100 });
         } catch {
-          button.title = 'Retry sound';
-          return;
+          try {
+            context = new window.AudioContext();
+          } catch {
+            button.title = 'Retry sound';
+            return;
+          }
         }
         gain = context.createGain();
         gain.connect(context.destination);
@@ -93,6 +99,7 @@ export function createMenuMusic(button, sound, render, signal, app) {
     if (!context) return;
     const close = () => {
       source?.disconnect();
+      source = buffer = null;
       gain.disconnect();
       context.close().catch(error => console.warn('Menu audio close', error));
     };

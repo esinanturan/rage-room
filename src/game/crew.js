@@ -15,7 +15,12 @@ function suitColor(id) {
 export function showRoster(app, pause, list) {
   let previous;
   function update() {
-    if (pause.state !== 'paused') return;
+    if (pause.state !== 'paused') {
+      // Each name is a separate Free4Talk document with its own scripts.
+      if (previous !== undefined) list.replaceChildren();
+      previous = undefined;
+      return;
+    }
     const members = app.members;
     const key = JSON.stringify(members.map((p) => [p.id, p.role]));
     if (key === previous) return;

@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { handTools } from './hand-tools.js';
+import { handTools, indexToolPart } from './hand-tools.js';
 
 // Reuse the apartment's resident maps. Each triangle selects a finish, so
 // handles, blades, paint and visors can all use the same physical material.
@@ -65,7 +65,7 @@ export function crewGear(view, capsule) {
   }
   const geometries = [], models = new Map();
   function piece(source, kind, matrix, tint = white) {
-    const g = source.index ? source.toNonIndexed() : source.clone();
+    const g = indexToolPart(source.clone());
     if (matrix) g.applyMatrix4(matrix);
     const count = g.attributes.position.count;
     const rgb = g.attributes.color ?? new T.BufferAttribute(new Float32Array(count * 3).fill(1), 3);
@@ -100,9 +100,14 @@ export function crewGear(view, capsule) {
     // The overlay only models the bevel and badge facing the camera.
     // Reflect those inserts across the handle and reverse the winding.
     if (kind === 'Alloy' || kind === 'Edge' || kind === 'Enamel') {
-      const reverse = [];
-      for (let i = 0; i < g.attributes.position.count; i += 3) reverse.push(i, i + 2, i + 1);
-      axe.push(g.clone().scale(-1, 1, 1).setIndex(reverse).toNonIndexed());
+      const reflected = g.clone().scale(-1, 1, 1);
+      const faces = reflected.index.array;
+      for (let i = 0; i < faces.length; i += 3) {
+        const b = faces[i + 1];
+        faces[i + 1] = faces[i + 2];
+        faces[i + 2] = b;
+      }
+      axe.push(reflected);
     }
   }
   if (!axe.length) {
@@ -165,12 +170,14 @@ export function crewGear(view, capsule) {
   }
 
   const vertices = geometries.reduce((sum, g) => sum + g.attributes.position.count, 0);
-  const mesh = new T.BatchedMesh(24, vertices, 0, surface(stock, label));
+  const indices = geometries.reduce((sum, g) => sum + g.index.count, 0);
+  const mesh = new T.BatchedMesh(24, vertices, indices, surface(stock, label));
   mesh.name = 'Crew equipment';
   mesh.sortObjects = false;
   mesh.visible = false;
   mesh.boundingSphere = new T.Sphere();
   for (const g of geometries) mesh.addGeometry(g);
+  geometries.length = 0;
   let count = 0, previous = 0;
   const matrix = new T.Matrix4(), tints = [];
   function put(id, world, color = white) {

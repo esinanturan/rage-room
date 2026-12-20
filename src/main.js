@@ -37,7 +37,7 @@ function prepare() {
     .then(([engine, saved]) => engine.launch(saved, entered));
 }
 function openLobby() {
-  if (foyer) return;
+  if (foyer || lobby.inert) return;
   foyer = createFoyer(lobby, app);
   start.disabled = false;
   cache.then((saved) => {
@@ -89,6 +89,7 @@ start.onclick = async (event) => {
 
   try {
     const transition = foyer(event, audio, loading);
+    foyer = null;
     loadingStep('Loading game engine…');
     enter({ audio, pause, app, transition });
     await Promise.all([prepare(), transition]);

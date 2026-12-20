@@ -20,6 +20,7 @@ import { edgeFill } from '../render/reveal.js';
 import { scanNormals } from '../render/scan-normals.js';
 import { finishBatches } from '../render/finish-batches.js';
 import { isIdentity } from '../render/surface-bounds.js';
+import { surfaceChannel } from './packed-geometry.js';
 
 // Photo ID, surface class, piece ID and optical depth in depthStep units. A release removes its own
 // pixels from the plate, not a screen-space rectangle around the collision.
@@ -1159,9 +1160,10 @@ export async function buildRoom({
     // Fragments store their own seam-split normals, even for such a source.
     if (o.material.flatShading && spec.buffer) scanNormals(geometry);
     const n = geometry.attributes.position.count;
-    if (!spec.buffer) geometry.setAttribute('outside', new T.BufferAttribute(new Uint8Array(n).fill(1), 1));
+    const sealed = spec.role === 'brick' && geometry.boundingBox && isIdentity(fit);
+    if (!spec.buffer) geometry.setAttribute('outside', surfaceChannel(Uint8Array, n, 1, sealed));
     const IdArray = slots > 256 ? Uint16Array : Uint8Array;
-    geometry.setAttribute('partId', new T.BufferAttribute(new IdArray(n).fill(index), 1));
+    geometry.setAttribute('partId', surfaceChannel(IdArray, n, index, sealed));
     if (studio) {
       if (!materials.has(o.material))
         materials.set(o.material, studio.material(o.material, shared, localShader));
@@ -1229,7 +1231,6 @@ export async function buildRoom({
     actors.add(mesh);
     // The sealed courses carry exact build-time extents. A transformed
     // mesh still needs the tight world-space test against its vertices.
-    const sealed = spec.role === 'brick' && geometry.boundingBox && isIdentity(fit);
     if (!sealed) geometry.computeBoundingBox();
     const box = new T.Box3().setFromObject(mesh, !sealed),
       center = box.getCenter(new T.Vector3()),
