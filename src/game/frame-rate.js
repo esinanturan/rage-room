@@ -12,6 +12,15 @@ export function repeatPose(ms, carry) {
   return ms > 0 && ms < 15 && !poseDue(carry);
 }
 
+// An 8 ms callback followed by a missed refresh can leave two ticks due
+// together. Give the next fast callback one of them instead of drawing
+// only the second pose and then skipping that callback. Keep all elapsed
+// time in carry, and flush the debt before a hit or a sustained slowdown.
+export function poseBudget(carry, sinceFast, canSpread) {
+  const due = Math.floor((carry + 0.0001) * 60);
+  return canSpread && sinceFast < 50 && due === 2 ? 1 : due;
+}
+
 // The sun cache covers the union of the previous and current silhouettes.
 // Defer at most one moving-shadow pass, never a fracture or the final pose.
 export function motionShadows() {

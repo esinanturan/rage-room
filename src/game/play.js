@@ -22,7 +22,7 @@ import { advanceContact } from '../physics/tool-contact.js';
 import { buildRoom } from './room.js';
 import { contactLighting } from '../render/contact.js';
 import { preset } from './quality.js';
-import { motionShadows, poseDue, repeatPose, setupFrameRate } from './frame-rate.js';
+import { motionShadows, poseBudget, repeatPose, setupFrameRate } from './frame-rate.js';
 import { apartmentSight } from '../render/sight.js';
 import { wetFilm } from '../materials/wet.js';
 import { crackMaterial } from '../physics/panes.js';
@@ -739,6 +739,7 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
     running,
   );
   let previousDraw = null;
+  let lastFast = -Infinity;
   let hadMist = false;
   let movingShadow = false;
   const shadowDue = motionShadows();
@@ -805,6 +806,8 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
     raf = 0;
     if (!running()) return;
     const ms = last ? at - last : 0;
+    if (!last) lastFast = -Infinity;
+    else if (ms > 0 && ms < 12) lastFast = at;
     last = at;
     const dt = Math.min(0.1, ms * 0.001);
     // Resize before drawing, since resizing clears the drawing buffer.
@@ -852,7 +855,10 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
       // colliders. A hit, a door, a grab or a foot nudging debris wakes it.
       const advance = !equipment || simulating || chips.awake || !lastPose;
       if (drapes?.held) camera.getWorldDirection(hand).multiplyScalar(0.91).add(camera.position);
-      while (poseDue(carry)) {
+      const spread = equipment && destroying() && !current && !drapes?.held &&
+        (!held || (tool === 'saw' && held.elapsed + dt < 0));
+      const steps = poseBudget(carry, at - lastFast, spread);
+      for (let step = 0; step < steps; step++) {
         if (advance && structure.step(mode === 'walk' ? input : null, clock)) movingShadow = true;
         // Pulling a sheet wakes its fabric, not the entire rigid-body world.
         // Still visit supports on every rigid step (doors, drawers, chairs).

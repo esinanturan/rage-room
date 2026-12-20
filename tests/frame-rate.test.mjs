@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { frameRate, motionShadows, poseDue, repeatPose } from '../src/game/frame-rate.js';
+import { frameRate, motionShadows, poseBudget, poseDue, repeatPose } from '../src/game/frame-rate.js';
 import { qualityMode, presets } from '../src/game/quality.js';
 
 test('new and storage-blocked players start on Auto while saved choices survive', () => {
@@ -93,6 +93,21 @@ test('destruction pacing draws the 60 Hz simulation on fast and rounded displays
     assert.ok(drawn >= 179 && drawn <= 182, `${hz} Hz drew ${drawn} frames`);
   }
   assert.equal(repeatPose(0, 0), false);
+});
+
+test('a missed fast refresh can show both physics poses without losing simulation time', () => {
+  let carry = 0;
+  const counts = [8.3, 25, 8.4, 8.3].map(ms => {
+    carry += ms / 1000;
+    const steps = poseBudget(carry, ms, true);
+    carry -= steps / 60;
+    return steps;
+  });
+  assert.deepEqual(counts, [0, 1, 1, 1]);
+  assert.ok(Math.abs(carry) < 1e-9);
+  assert.equal(poseBudget(2 / 60, 25, false), 2);
+  assert.equal(poseBudget(2 / 60, 50, true), 2);
+  assert.equal(poseBudget(3 / 60, 33, true), 3);
 });
 
 test('motion shadows always flush on the next draw and never delay explicit updates', () => {
