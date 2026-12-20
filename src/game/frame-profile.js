@@ -6,11 +6,20 @@ export function frameProfile() {
     cloth = new Float32Array(capacity), render = new Float32Array(capacity),
     contacts = new Float32Array(capacity);
   let previous = 0, count = 0, hits = 0;
+  let total = 0, detect = 0, solve = 0, ccd = 0, ticks = 0;
   function reset() {
     previous = count = hits = 0;
+    total = detect = solve = ccd = ticks = 0;
   }
   return {
     reset,
+    sample(w) {
+      total += w.timingStep();
+      detect += w.timingCollisionDetection();
+      solve += w.timingSolver();
+      ccd += w.timingCcd();
+      ticks++;
+    },
     idle() { previous = 0; hits = 0; },
     contact(ms) { hits += ms; },
     record(at, rigidMs, clothMs, renderMs) {
@@ -33,7 +42,8 @@ export function frameProfile() {
       const pair = a => mean(a).toFixed(1) + '/' + p95(a);
       return n + ' draws · ' + Math.round(1000 / mean(interval)) + ' FPS · p95 ' + p95(interval) +
         ' ms · CPU avg/p95 ms · Rigid ' + pair(rigid) + ' · Cloth ' + pair(cloth) +
-        ' · Hits ' + pair(contacts) + ' · Render ' + pair(render);
+        ' · Hits ' + pair(contacts) + ' · Render ' + pair(render) +
+        ' · Rapier/detect/solve/ccd ' + [total,detect,solve,ccd].map(x=>(2*x/(ticks||1)).toFixed(2)).join('/');
     },
   };
 }

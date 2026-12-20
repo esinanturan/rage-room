@@ -730,6 +730,7 @@ export async function debris(scene, box, returnWall, optics, windows = []) {
             world.multibodyJoints,
             world.ccdSolver,
           );
+        this.profile?.(world);
         contacts?.(world);
       }
     },
