@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { frameProfile } from './frame-profile.js';
 import { captureDamage, installDamage } from './room-damage.js';
 import { sharedRoom } from './shared-room.js';
 import { sharedContacts, cameraPose } from './shared-contacts.js';
@@ -138,6 +139,7 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
   const walls = equipment ? room.parts.filter((p) => p?.role === 'wall') : [];
   await buildStep('Setting up the view…');
   const sight = equipment ? apartmentSight(room.parts, data.room.studio.model, room.scenery) : null;
+  const timings = app && frameProfile();
   const crew = app && createCrew(scene, camera, data.room.studio?.view);
   let shared, pass = 0;
   const readPose = () => cameraPose(camera);
@@ -290,6 +292,7 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
     history.clear();
     hits.length = pushes = 0;
     slowTicks = peakStep = 0;
+    timings?.reset();
     contact.releaseBurst();
     restore(empty);
     meter.restart();
@@ -886,8 +889,10 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
       const steps = poseBudget(carry, at - lastFast, spread);
       const timed = app && steps && (advance || fabric);
       const start = timed ? performance.now() : 0;
+      let rigidMs = 0, clothMs = 0;
       for (let step = 0; step < steps; step++) {
         if (advance && structure.step(mode === 'walk' ? input : null, clock)) movingShadow = true;
+        if (timed) rigidMs = performance.now() - start - clothMs;
         // Pulling a sheet wakes its fabric, not the entire rigid-body world.
         // Still visit supports on every rigid step (doors, drawers, chairs).
         if (advance || fabric) drapes?.step(hand);
@@ -895,6 +900,7 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
         clock += 1 / 60;
         if (timed) {
           const elapsed = performance.now() - start;
+          clothMs = elapsed - rigidMs;
           peakStep = Math.max(peakStep, elapsed);
           if (step + 1 < steps) {
             const remaining = catchUpCarry(carry, step + 1, elapsed);
@@ -941,9 +947,11 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
       // Only reuse the physical buffers for an intervening saw animation.
       // A local tooth or a remote impact can still change the same tick.
       const samePose = extra && !steps && hits.length === drawnHits && !renderer.shadowMap.needsUpdate;
+      const renderStart = timings ? performance.now() : 0;
       if (!samePose && (advance || contactNow || held)) structure.draw(clock);
       room.tick(clock);
       render(age, crewMoved && !dirty && !advance && !fabric && poseTime >= sprayUntil, samePose);
+      timings?.record(at, rigidMs, clothMs, performance.now() - renderStart);
       drawnHits = hits.length;
       previousDraw = 'room';
       lastPose = at;
@@ -954,6 +962,7 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
       room.shell.visible &&
       (can.shaking || at - lastPose >= 1000 / 30 - 0.5)
     ) {
+      timings?.idle();
       // Only the glove is breathing. Redisplay the cached colour and contact
       // buffers; do not rerun physics, the room, the mirror or the shadow pass.
       contact.resolve();
@@ -985,6 +994,7 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
       frozen = 0;
       if (current) current.at += gap;
       last = 0;
+      timings?.reset();
       meter.reset();
       dirty = true;
       wake();
@@ -993,6 +1003,10 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
         const stats = el('#simulation-status');
         stats.textContent = shared.count + ' actions · Peak physics per frame ' +
           peakStep.toFixed(1) + ' ms · Catch-up limited on ' + slowTicks + ' frames';
+        const profile = timings.summary();
+        if (profile) stats.textContent += ' · ' + profile;
+        const awake = drapes?.metrics().filter(s => s.awake).map(s => s.role);
+        if (awake?.length) stats.textContent += ' · Active fabric ' + awake.join(', ');
         stats.hidden = false;
       }
       frozen = performance.now();
@@ -1183,7 +1197,9 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
         renderer.shadowMap.needsUpdate = dirty = true;
       },
       apply(entry, ordinal, replay) {
+        const start = performance.now();
         contacts.apply(entry, ordinal, replay);
+        if (!replay) timings.contact(performance.now() - start);
         if (!replay && entry.id !== app.me.id) crew.hit(entry.id, entry.action);
       },
       caughtUp() {
