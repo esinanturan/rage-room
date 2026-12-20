@@ -6,11 +6,12 @@ import { addOvenLining } from '../physics/brittle.js';
 import { dressBedside } from './bedside.js';
 import { turnPorcelain, exposeCuts } from '../physics/porcelain.js';
 import { apartmentImages } from './apartment-images.js';
-import { loadingStep, roomAsset } from './apartment-load.js';
+import { buildStep, loadingStep, roomAsset, roomDownloads } from './apartment-load.js';
+import { textureSize } from './quality.js';
 import { readPackedGeometry, cutCache } from './packed-geometry.js';
 
 // Load the mesh and texture URLs only after the player enters the apartment.
-const urls = import.meta.glob(['../../content/apartment/T*.webp', '../../packed/{flat.json,*.bin}'], {
+const urls = import.meta.glob(['../../content/apartment/*.webp', '../../packed/{flat.json,*.bin}', '../../packed/{512,768}/T*.webp'], {
   eager: true,
   query: '?url',
   import: 'default',
@@ -257,18 +258,16 @@ function shapeBlade(g, part) {
   g.computeVertexNormals();
 }
 
-export async function loadApartment(colors) {
-  const { pieces: source, lower, upper, eye, look, fov, studies, compression } = await roomAsset(
+export async function loadApartment(colors, quality) {
+  loadingStep('Downloading apartment layout…');
+  const { pieces: source, lower, upper, eye, look, fov, studies, compression, assetBytes } = await roomAsset(
     url('flat.json'), (response) => response.json(),
   );
   const textures = new Map(),
     normals = new Set(),
     files = new Set(),
     scenery = [];
-  const workwear = new URL('../../content/apartment/workwear.webp', import.meta.url).href;
-  const patina = new URL('../../content/apartment/patina.webp', import.meta.url).href;
-  const relief = new URL('../../content/apartment/contact-relief.webp', import.meta.url).href;
-  const grain = new URL('../../content/apartment/grain.webp', import.meta.url).href;
+  const workwear = 'workwear.webp', patina = 'patina.webp', relief = 'contact-relief.webp', grain = 'grain.webp';
   textures.set(grain, T.NoColorSpace);
   textures.set(patina, T.NoColorSpace);
   textures.set(relief, T.NoColorSpace);
@@ -289,18 +288,16 @@ export async function loadApartment(colors) {
   }
   // The arm and tools use their own shader family, not the room's materials.
   for (const p of source) if (!p.shard && p.profile === 'instrument') normals.delete(p.relief);
-  const images = apartmentImages(textures, (name) =>
-    name === workwear || name === patina || name === relief || name === grain ? name : url(name),
-    normals,
-  );
-  const batch = new AbortController();
-  const total = textures.size + files.size;
-  let received = 0;
-  async function download(href, consume) {
-    const result = await roomAsset(href, consume, batch.signal);
-    loadingStep(`Loading room · ${++received} / ${total}`);
-    return result;
+  const limit = textureSize(quality, navigator.deviceMemory);
+  function textureKey(name) {
+    const variant = limit + '/' + name;
+    return assetBytes[variant] ? variant : name;
   }
+  const keys = [...files, ...Array.from(textures.keys(), textureKey)];
+  const images = apartmentImages(textures, (name) => url(textureKey(name)), normals);
+  const batch = new AbortController();
+  const total = keys.reduce((sum, key) => sum + assetBytes[key], 0);
+  const { download, stop } = roomDownloads(total, keys.length, batch.signal);
   function readMesh(file, sealed) {
     return download(url(file), (response) => {
       if (sealed || !compression) return response.arrayBuffer();
@@ -316,8 +313,10 @@ export async function loadApartment(colors) {
   } catch (error) {
     batch.abort();
     throw error;
+  } finally {
+    stop();
   }
-  loadingStep('Setting up furniture…');
+  await buildStep('Setting up furniture…');
   const model = new T.Group(),
     pieces = new Map(),
     fragments = cutCache(),
@@ -341,8 +340,13 @@ export async function loadApartment(colors) {
       .toArray(),
     placed: {},
   };
+  let slice = performance.now(), assembled = 0;
   for (const p of source) {
     if (p.shard) continue;
+    if (++assembled % 128 === 0 && performance.now() - slice >= 16) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      slice = performance.now();
+    }
     const g = p.geometry,
       map = textures.get(p.texture) ?? null,
       color = new T.Color(...p.color);

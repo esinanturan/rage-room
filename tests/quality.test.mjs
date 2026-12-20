@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as T from 'three';
-import { preset, presets } from '../src/game/quality.js';
+import { preset, presets, textureSize } from '../src/game/quality.js';
 import { contactLighting } from '../src/render/contact.js';
 import { apartmentLight } from '../src/render/daylight.js';
 
@@ -79,4 +79,15 @@ test('switching shadow quality resizes the existing target and restores full res
   assert.equal(light.resizeSun(preset('High').shadowWidth), true);
   assert.deepEqual([shadow.map.width, shadow.map.height], [4096, 2048]);
   assert.equal(light.resizeSun(preset('Ultra High').shadowWidth), false);
+});
+
+test('only the chosen texture tier is requested at launch', () => {
+  assert.equal(textureSize('Auto', 4), 512);
+  assert.equal(textureSize('Auto', 8), 768);
+  assert.equal(textureSize('Auto'), 768);
+  assert.equal(textureSize('XLow'), 512);
+  assert.equal(textureSize('Low'), 512);
+  assert.equal(textureSize('Medium'), 768);
+  assert.equal(textureSize('High', 4), null);
+  assert.equal(textureSize('Ultra High'), null);
 });

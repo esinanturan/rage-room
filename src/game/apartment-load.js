@@ -1,6 +1,62 @@
-export function loadingStep(text) {
+export function loadingStep(text, detail = '', fraction) {
   const step = document.querySelector('#start .room-step');
-  if (step) step.textContent = text;
+  if (!step) return;
+  if (step.textContent !== text) step.textContent = text;
+  const bar = document.querySelector('#start progress');
+  if (fraction == null) bar.removeAttribute('value');
+  else bar.value = fraction;
+  document.querySelector('#start .room-detail').textContent = detail;
+}
+
+export async function buildStep(text, detail) {
+  loadingStep(text, detail);
+  // Give a busy main thread a chance to paint before the next CPU-heavy step.
+  if (document.hidden) return;
+  await new Promise((resolve) => {
+    // Embedded frames can stop receiving animation frames while minimized.
+    const timer = setTimeout(resolve, 80);
+    requestAnimationFrame(() => {
+      clearTimeout(timer);
+      setTimeout(resolve, 0);
+    });
+  });
+}
+
+export function roomDownloads(total, count, signal) {
+  const start = performance.now();
+  let loaded = 0, files = 0, last = start, retryUntil = 0;
+  function update(delta, retry) {
+    loaded += delta;
+    last = performance.now();
+    if (retry) retryUntil = last + 2500;
+  }
+  function show() {
+    const now = performance.now(), seconds = (now - start) / 1000;
+    const rate = seconds > 0 ? loaded / seconds : 0;
+    const fraction = files === count ? 1 : Math.min(loaded / total, 0.999);
+    const mb = (bytes) => (bytes / 1e6).toFixed(1);
+    let note = files + ' / ' + count + ' files';
+    if (now < retryUntil) note = 'Retrying an interrupted file…';
+    else if (now - last > 4000) note = 'Waiting for data…';
+    else if (seconds >= 3 && rate > 0 && loaded < total) {
+      note = mb(rate) + ' MB/s · ~' + Math.ceil((total - loaded) / rate) + 's left';
+    }
+    loadingStep('Downloading apartment · ' + Math.floor(fraction * 100) + '%',
+      mb(loaded) + ' / ' + mb(total) + ' MB · ' + note, fraction);
+  }
+  show();
+  const timer = setInterval(show, 200);
+  return {
+    async download(href, consume) {
+      const result = await roomAsset(href, consume, signal, update);
+      files++;
+      return result;
+    },
+    stop() {
+      clearInterval(timer);
+      if (!signal.aborted) show();
+    },
+  };
 }
 
 // Count inactivity, not elapsed download time. A slow connection making
@@ -46,12 +102,13 @@ export async function readyWithin(pending) {
 
 // Retry just the stalled or interrupted static GET once, including a body
 // that stops arriving after successful headers. Never replay a game action.
-export async function roomAsset(url, consume, batch) {
+export async function roomAsset(url, consume, batch, update) {
   for (let attempt = 0; ; attempt++) {
     batch?.throwIfAborted();
     const controller = new AbortController();
     const signal = batch ? AbortSignal.any([batch, controller.signal]) : controller.signal;
     const timer = idleTimer(15_000, () => controller.abort());
+    let received = 0;
     try {
       const response = await fetch(url, { signal, cache: attempt ? 'reload' : 'default' });
       if (!response.ok) {
@@ -63,6 +120,8 @@ export async function roomAsset(url, consume, batch) {
         const body = response.body.pipeThrough(new TransformStream({
           transform(chunk, output) {
             timer.touch();
+            received += chunk.byteLength;
+            update?.(chunk.byteLength);
             output.enqueue(chunk);
           },
         }));
@@ -73,6 +132,7 @@ export async function roomAsset(url, consume, batch) {
     } finally {
       timer.stop();
     }
-    loadingStep('Reconnecting…');
+    if (update) update(-received, true);
+    else loadingStep('Reconnecting…');
   }
 }

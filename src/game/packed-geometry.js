@@ -98,21 +98,27 @@ function sealedBrick({ vertices, indices, bounds }, compressed) {
 
 export async function readPackedGeometry(source, read, unlit) {
   const { files, groups } = meshInventory(source);
-  for (const [name, entries] of files) {
-    const data = await read(name, !!entries[0].block);
-    for (const entry of entries) {
-      if (entry.block) {
-        const block = new Uint8Array(data, ...entry.block);
-        if (entry.length) entry.compressed = block;
-        else entry.geometry = sealedBrick(entry, block);
-      } else if (entry.length) {
-        // Also accept original, unprepared apartment archives.
-        entry.compressed = await compress(new Uint8Array(data, entry.offset, entry.length));
-      } else {
-        entry.geometry = geometry(data, entry.offset, entry.vertices, entry.indices, unlit?.(entry));
+  // Overlap one other transfer with decompression. Only two unpacked
+  // buffers can be in flight, and all parent ordinals are already fixed.
+  const queue = files.entries();
+  async function next() {
+    for (const [name, entries] of queue) {
+      const data = await read(name, !!entries[0].block);
+      for (const entry of entries) {
+        if (entry.block) {
+          const block = new Uint8Array(data, ...entry.block);
+          if (entry.length) entry.compressed = block;
+          else entry.geometry = sealedBrick(entry, block);
+        } else if (entry.length) {
+          // Also accept original, unprepared apartment archives.
+          entry.compressed = await compress(new Uint8Array(data, entry.offset, entry.length));
+        } else {
+          entry.geometry = geometry(data, entry.offset, entry.vertices, entry.indices, unlit?.(entry));
+        }
       }
     }
   }
+  await Promise.all([next(), next()]);
   return groups;
 }
 

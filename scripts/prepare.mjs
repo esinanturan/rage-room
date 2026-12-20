@@ -1,6 +1,6 @@
 // Compile the read-only apartment into independently decodable blocks. Keep
 // the original manifest order: parentShard is an index, not a part number.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deflateSync, gunzipSync, gzipSync } from 'node:zlib';
 import { meshInventory } from '../src/game/packed-geometry.js';
@@ -58,5 +58,17 @@ export function prepareApartment(source, dest) {
     const { file, part, offset, vertices, indices, parentShard, block } = p;
     return { file: 'cold-' + file, part, offset, vertices, indices, parentShard, block, shard: true };
   });
+  // Fetch exposes the body after HTTP decoding. Content-Length can instead
+  // describe an extra compressed layer, or be absent on a cached response.
+  const sizes = {};
+  flat.assetBytes = sizes;
+  for (const file of new Set(flat.pieces.map((p) => p.file))) sizes[file] = statSync(join(dest, file)).size;
+  for (const name of readdirSync(source).filter((name) => name.endsWith('.webp'))) {
+    sizes[name] = statSync(join(source, name)).size;
+    for (const limit of [512, 768]) {
+      const key = limit + '/' + name;
+      if (existsSync(join(dest, key))) sizes[key] = statSync(join(dest, key)).size;
+    }
+  }
   writeFileSync(join(dest, 'flat.json'), JSON.stringify(flat));
 }

@@ -131,3 +131,26 @@ test('sparse, ineffective and address-limited lists fall back and clear previous
   assert.equal(limited.data.length, 0);
   assert.equal(field[7], 0);
 });
+
+test('apartment strike headers fit a 4096-wide GPU and still share one hit between part and object', async (t) => {
+  const { createMarks } = await import('../src/materials/spuren.js');
+  const { Vector3, BoxGeometry } = await import('three');
+  globalThis.document = { createElement: () => ({ getContext: () => ({ clearRect() {} }) }) };
+  t.after(() => { delete globalThis.document; });
+  const marks = createMarks(1, 1, null, new Array(3231), { getContext: () => ({}) });
+  const { data, width, height } = marks.localHits.value.image;
+  assert.equal(width, 3232);
+  assert.equal(height, 6);
+  const geometry = new BoxGeometry(2, 4, 1);
+  geometry.computeBoundingBox();
+  marks.bindPart({ kind: 'plastic', index: 3231 }, geometry);
+  const end = 4 * width;
+  marks.add({ unmapped: true, piece: 3231, id: 99, localPoint: new Vector3(1, 2, 3),
+    localNormal: new Vector3(0, 1, 0), index: 1, kind: 'wood' });
+  assert.equal(data[3231 * 4], end);
+  assert.equal(data[(width + 99) * 4], end);
+  assert.deepEqual([...data.slice(end * 4, end * 4 + 3)], [1, 2, 3]);
+  marks.clear();
+  assert.equal(data[(width + 99) * 4], 0);
+  assert.deepEqual([...data.slice(end * 4 - 2, end * 4)], [-2, 2]);
+});

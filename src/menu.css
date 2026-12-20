@@ -943,11 +943,50 @@ body:has(dialog[open]) {
 #start:has(.loading-mug):after {
   display: none;
 }
-#start .room-step {
+#start .room-step,
+#start .room-detail {
   color: #c6bcb6;
   font: 500 13px/1.5 system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
+}
+#start .room-step {
+  color: #f7f2ee;
+  margin-top: 0.6em;
+  font-weight: 650;
+  font-size: 15px;
+}
+#start .room-detail {
+  min-height: 1.5em;
+}
+#start progress {
+  appearance: none;
+  width: min(78vw, 340px);
+  height: 6px;
+  border: none;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #493e39;
+  accent-color: #adff00;
+}
+#start progress::-webkit-progress-bar {
+  background: transparent;
+}
+#start progress::-webkit-progress-value {
+  background: #adff00;
+}
+#start progress::-moz-progress-bar {
+  background: #adff00;
+}
+#start progress:indeterminate {
+  background: linear-gradient(#adff00 0 0) left / 32% 100% no-repeat #493e39;
+  animation: loading-sweep 1s ease-in-out alternate infinite;
+}
+@keyframes loading-sweep {
+  to { background-position: right; }
+}
+@media (max-height: 350px) {
+  #start .loading-mug { display: none; }
 }
 #start .loading-mug {
   position: relative;

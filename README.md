@@ -51,7 +51,11 @@ The FPS counter starts enabled. It shows the actual render rate and the current 
 | High | 1600 × 1000 | 4096 × 2048 | Up to 4× | On |
 | Ultra High | 2048 × 1280 | 4096 × 2048 | Up to 4× | On |
 
-Medium and High switch from multisampling to a lighter edge filter while debris is moving after an impact. This keeps the preset resolution and lighting, though some edges can look sharper or more jagged. Ultra High keeps multisampling throughout. XLow skips screen-space contact shading, reflections, glow and motion blur. The mirror, collision geometry, physics and multiplayer interactions stay active in every mode. The initial apartment download is the same for all presets.
+Medium and High switch from multisampling to a lighter edge filter while debris is moving after an impact. This keeps the preset resolution and lighting, though some edges can look sharper or more jagged. Ultra High keeps multisampling throughout. XLow skips screen-space contact shading, reflections, glow and motion blur. The mirror, collision geometry, physics and multiplayer interactions stay active in every mode.
+
+On Free4Talk Pages the game chooses surface textures when you press **Play**. XLow and Low use maps up to 512 pixels wide or tall, Medium uses up to 768, and High and Ultra High keep the originals. Auto uses 512 when the browser reports 4 GB of memory or less and 768 otherwise. Changing graphics mid-round adjusts rendering immediately. Exit and press Play again to change texture detail.
+
+The download bar measures the apartment meshes and textures, including files read from cache. The time estimate covers this step only. The next steps show world construction, physics, textures and shader preparation. On a first visit, the graphics driver can take extra time to draw the first frame.
 
 Rapier runs two 120 Hz steps per simulation tick on every preset. With 64 or more awake chips, continuous collision detection stops fast bodies at their first impact in each step. A rebound can continue on the next step. The usual three collision passes return as the pile settles.
 
@@ -114,7 +118,7 @@ Contact Email: <contact email>
 Use Node.js 24, npm and Python 3.11 or newer. The first setup downloads the [apartment pack](https://github.com/LinusKon/rage-room/releases/tag/apartment-v6) from GitHub Releases and verifies its SHA-256 before installing it in `content/`.
 
 ```sh
-git clone https://github.com/LinusKon/rage-room.git
+git clone https://github.com/esinanturan/rage-room.git
 cd rage-room
 npm ci
 npm run assets
@@ -122,6 +126,8 @@ npm run dev
 ```
 
 Open the local URL printed by Vite. If you already downloaded the pack, use `npm run assets -- /path/to/apartment-v6.zip` instead of `npm run assets`. When upgrading from an older pack, move the entire `content/` folder aside first. Mixing packs can include obsolete assets in a build.
+
+To include the smaller texture sets locally, install Pillow in your Python environment and run `python3 scripts/textures.py` after installing the assets and before starting Vite. The Free4Talk Pages workflow generates both sets automatically. Without them, the game uses the original textures.
 
 `npm test` runs the physics, materials and controls tests. Both `npm run dev` and `npm run build` prepare the geometry in `packed/` from the installed pack. The browser downloads the whole room up front but unpacks hidden bricks and fragments only when needed. `npm run build` creates a static site in `dist/`. Serve it with `npm run preview` rather than opening the HTML as a file.
 

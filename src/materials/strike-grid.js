@@ -139,7 +139,7 @@ ivec2 strikeRange(int base,vec3 point){
 }
 `;
 
-export const gridLoop = `  int strikeLane=slot/(textureSize(localHits,0).x/2);
+export const gridLoop = `  int strikeLane=slot/textureSize(localHits,0).x;
   int gridBase=strikeLane==0?int(header.w):0;
   ivec2 strikeList=ivec2(header.xz);
   if(gridBase!=0)strikeList=strikeRange(gridBase,restPoint);

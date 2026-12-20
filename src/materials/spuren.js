@@ -387,31 +387,31 @@ export function createMarks(w, h, evidence, parts, renderer) {
   texture.generateMipmaps = false;
   texture.minFilter = T.LinearFilter;
   texture.flipY = false;
-  // Row 0 indexes parts, then intact objects. Each local strike is stored
-  // once: position/radius, normal/material and a link in each list. Grow with actual strikes,
-  // not the hit count of the most damaged part multiplied by the number of potential parts.
+  // Rows 0 and 1 index parts and intact objects separately. Keeping the
+  // physical width at one slot per part fits a 4096-wide GPU (3232 slots).
+  // Each strike stores position/radius, normal/material and a link in each list.
   const slots = Math.max(256, parts.length + 1),
-    width = 2 * slots,
+    boundsStart = 2 * slots,
     sideDamage = { value: false };
-  // Row 1 carries two immutable texels per part. Children inherit their parent's shell,
+  // Rows 2 and 3 carry two immutable texels per part. Children inherit their parent's shell,
   // so another split never grows a fresh bezel or a second display stack.
-  const first = width * 2;
-  const baseLength = width * 3 * 4;
+  const first = boundsStart * 2;
+  const baseLength = slots * 6 * 4;
   let field = new Float32Array(baseLength),
     next = first;
   let movedFirst, movedLast;
   function makeTexture() {
-    const map = new T.DataTexture(field, width, field.length / (4 * width), T.RGBAFormat, T.FloatType);
+    const map = new T.DataTexture(field, slots, field.length / (4 * slots), T.RGBAFormat, T.FloatType);
     map.onUpdate = () => {
       if (map.source.dataReady) return; // Three already sent a full structural edit.
       // Only the physical addresses changed. Exclude the headers, immutable
       // bounds and spatial index; send one contiguous span while Three has
       // the texture bound. WebGL2's source offset counts floats, not bytes.
-      const y = Math.floor(movedFirst / width);
-      const rows = Math.floor(movedLast / width) - y + 1;
-      const x = rows === 1 ? movedFirst % width : 0;
-      const w = rows === 1 ? movedLast - movedFirst + 1 : width;
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, rows, gl.RGBA, gl.FLOAT, field, 4 * (y * width + x));
+      const y = Math.floor(movedFirst / slots);
+      const rows = Math.floor(movedLast / slots) - y + 1;
+      const x = rows === 1 ? movedFirst % slots : 0;
+      const w = rows === 1 ? movedLast - movedFirst + 1 : slots;
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, rows, gl.RGBA, gl.FLOAT, field, 4 * (y * slots + x));
       map.source.dataReady = true;
     };
     return map;
@@ -484,7 +484,7 @@ export function createMarks(w, h, evidence, parts, renderer) {
       front = Math.max(front, d);
     }
     const box = geometry.boundingBox;
-    field.set([nx, nz, front, back, left, right, box.min.y, box.max.y], (width + part.index * 2) * 4);
+    field.set([nx, nz, front, back, left, right, box.min.y, box.max.y], (boundsStart + part.index * 2) * 4);
     changeField();
   }
   function append(slot, lane) {
@@ -668,12 +668,12 @@ export function createMarks(w, h, evidence, parts, renderer) {
       // Keep the immutable part bounds, but release excess strike rows.
       if (field.length > baseLength) {
         const base = new Float32Array(baseLength);
-        base.set(field.subarray(width * 4, first * 4), width * 4);
+        base.set(field.subarray(boundsStart * 4, first * 4), boundsStart * 4);
         field = base;
         localHits.value.dispose();
         localHits.value = makeTexture();
       } else {
-        field.fill(0, 0, width * 4);
+        field.fill(0, 0, boundsStart * 4);
         field.fill(0, first * 4, next * 4);
       }
       changeField();

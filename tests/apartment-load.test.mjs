@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate as flush } from 'node:timers/promises';
 import { getEventListeners } from 'node:events';
-import { readyWithin, roomAsset } from '../src/game/apartment-load.js';
+import { readyWithin, roomAsset, roomDownloads } from '../src/game/apartment-load.js';
 import { apartmentImages, linkPrograms, watchGraphics } from '../src/game/apartment-images.js';
 
 function clock(t) {
@@ -63,10 +63,16 @@ test('a body stalled after headers is discarded and only that asset is fetched a
       },
     }));
   });
-  const result = roomAsset('wood', text);
+  let bytes = 0;
+  const updates = [];
+  const result = roomAsset('wood', text, null, (delta, retry) => {
+    bytes += delta;
+    updates.push([bytes, !!retry]);
+  });
   await flush();
   advance(15_001);
   assert.equal(await result, 'complete');
+  assert.deepEqual(updates, [[1, false], [0, true], [8, false]]);
   assert.deepEqual(requests, [['wood', 'default'], ['wood', 'reload']]);
 });
 
@@ -185,4 +191,54 @@ test('slow texture uploads remain bounded and can finish again offline', async (
     assert.ok([...textures.values()].every((map) => map.image === null));
   }
   assert.ok(peak <= 3);
+});
+
+test('the download meter advances with chunks before a large file finishes and stops after completion', async (t) => {
+  const advance = clock(t);
+  const step = {}, bar = {}, detail = {};
+  document.querySelector = (q) => q.endsWith('progress') ? bar : q.endsWith('detail') ? detail : step;
+  let body, tick, stopped = false;
+  t.mock.method(globalThis, 'setInterval', (fn) => { tick = fn; return 123; });
+  t.mock.method(globalThis, 'clearInterval', (id) => { stopped = id === 123; });
+  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    start(controller) { body = controller; },
+  })));
+  const meter = roomDownloads(4_000_000, 1, new AbortController().signal);
+  const download = meter.download('pack', (response) => response.arrayBuffer());
+  body.enqueue(new Uint8Array(1_000_000));
+  await flush();
+  advance(3000);
+  tick();
+  assert.equal(bar.value, 0.25);
+  assert.match(step.textContent, /25%/);
+  assert.match(detail.textContent, /1.0 .* 4.0 MB.*9s left/);
+  advance(4100);
+  tick();
+  assert.match(detail.textContent, /Waiting/);
+  body.enqueue(new Uint8Array(3_000_000));
+  body.close();
+  await download;
+  meter.stop();
+  assert.equal(bar.value, 1);
+  assert.ok(stopped);
+});
+
+test('a browser with VideoFrame but no working pixel copy can still upload relief maps', async (t) => {
+  clock(t);
+  let closed = false;
+  globalThis.VideoFrame = class {
+    async copyTo() { throw new Error('Unsupported pixel format'); }
+    close() { closed = true; }
+  };
+  globalThis.createImageBitmap = async () => ({ width: 1, height: 1, close() {} });
+  t.after(() => { delete globalThis.VideoFrame; delete globalThis.createImageBitmap; });
+  document.createElement = () => ({ getContext: () => ({
+    drawImage() {}, getImageData: () => ({ data: Uint8Array.of(92, 107, 240, 255) }),
+  }) });
+  const images = apartmentImages(new Map([['relief', '']]), (name) => name, new Set(['relief']));
+  await images.fetch(async () => new Blob());
+  const channels = [];
+  await images.upload({ initTexture(map) { channels.push(...map.image.data); } }, new AbortController().signal, () => {});
+  assert.deepEqual(channels, [92, 107, 240]);
+  assert.ok(closed);
 });

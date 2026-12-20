@@ -725,7 +725,7 @@ function scannedMaterial(original, shared, id, source, { profile, field, enhance
           }
         }
         if(sideDamage){
-          int slot=partNumber<.5?textureSize(localHits,0).x/2+int(objectId+.5):int(partNumber+.5);
+          int slot=partNumber<.5?textureSize(localHits,0).x+int(objectId+.5):int(partNumber+.5);
           diffuseColor.rgb=sideScars(diffuseColor.rgb,slot,code,cutHeight,wear,surface);
         }`,
         )
@@ -948,7 +948,7 @@ function chairCores({ parts, colors }, atlas) {
   });
 }
 
-export function buildRoom({
+export async function buildRoom({
   scene,
   room,
   canonical,
@@ -960,6 +960,7 @@ export function buildRoom({
   offsets,
   marks,
   regions,
+  progress,
 }) {
   const { model, layout, studio } = room;
   const bindPose = new T.Matrix4().makeRotationFromQuaternion(new T.Quaternion().fromArray(layout.rotation));
@@ -1101,7 +1102,14 @@ export function buildRoom({
     bulbs = [];
   const byId = new Map(),
     parts = [null];
+  let slice = performance.now();
   for (const spec of recipe.parts) {
+    const done = parts.length - 1;
+    if (done % 64 === 0 && performance.now() - slice >= 16) {
+      progress(done, recipe.parts.length);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      slice = performance.now();
+    }
     const { id } = spec,
       key = spec.extra ?? `src-${String(id).padStart(2, '0')}`;
     const index = parts.length,

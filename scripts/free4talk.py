@@ -1,5 +1,6 @@
 """Run the Developer Mode endpoint on this Mac without a persistent build."""
 import os
+import importlib.util
 import shutil
 import subprocess
 import tempfile
@@ -47,6 +48,10 @@ def preview():
             link('packed')
         elif not packed.resolve().is_relative_to(disk):
             raise SystemExit('Existing packed/ is outside the RAM disk. It has been left untouched.')
+        if importlib.util.find_spec('PIL'):
+            run(sys.executable, '-B', 'scripts/textures.py')
+        else:
+            print('Install Pillow to preview reduced texture sizes. Using original maps.')
         vite = ROOT / 'node_modules/.bin/vite'
         run(vite, 'build', '--outDir', work / 'site', '--logLevel', 'error')
         print('Free4Talk endpoint: http://localhost:4173', flush=True)

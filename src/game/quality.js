@@ -12,6 +12,13 @@ export function qualityMode(saved) {
   return presets.some((p) => p.label === saved) ? saved : 'Auto';
 }
 
+// A live preset change should never replace textures under an active room.
+export function textureSize(label, memory) {
+  if (label === 'High' || label === 'Ultra High') return null;
+  if (label === 'XLow' || label === 'Low' || (label === 'Auto' && memory <= 4)) return 512;
+  return 768;
+}
+
 export function preset(label) {
   // Auto starts at Medium until the first active frame samples arrive.
   return presets.find((p) => p.label === label) ?? presets[2];

@@ -670,7 +670,8 @@ bool speakerSection(vec3 n,float pixel,float fine,inout vec3 albedo,inout float 
 // the bounding box made by the cut itself: a cross-section is not a solid block of plastic.
 void shellSection(int id,float k,vec3 n,float pixel,float fine,inout vec3 albedo,
                   inout float height,inout float finish,inout float metallic){
-  vec4 plane=texelFetch(localHits,ivec2(id*2,1),0);
+  int shellAddress=2*(textureSize(localHits,0).x+id);
+  vec4 plane=strikeTexel(shellAddress);
   if(dot(plane.xy,plane.xy)<.5)return;
   vec2 across=vec2(plane.y,-plane.x);
   float x=dot(restPoint.xz,across),y=restPoint.y;
@@ -695,7 +696,7 @@ void shellSection(int id,float k,vec3 n,float pixel,float fine,inout vec3 albedo
     metallic=.37*ribbon;
     return;
   }
-  vec4 bounds=texelFetch(localHits,ivec2(id*2+1,1),0);
+  vec4 bounds=strikeTexel(shellAddress+1);
   vec3 wall=vec3(min(x-bounds.x,bounds.y-x),min(y-bounds.z,bounds.w-y),min(depth,thickness-depth));
   vec3 face=abs(vec3(dot(n.xz,across),n.y,dot(n.xz,plane.xy)));
   wall+=step(vec3(.85),face);

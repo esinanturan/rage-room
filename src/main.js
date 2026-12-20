@@ -1,7 +1,7 @@
 import { connectFree4Talk } from './game/free4talk.js';
 import { createAudio } from './game/audio.js';
 import { createFoyer } from './game/foyer.js';
-import { readyWithin } from './game/apartment-load.js';
+import { loadingStep, readyWithin } from './game/apartment-load.js';
 import { createPause, lockPointer } from './game/pause.js';
 import { setupQuality } from './game/quality.js';
 
@@ -71,12 +71,18 @@ start.onclick = async (event) => {
 
   try {
     await foyer(event, audio, loading);
+    loadingStep('Loading game engine…');
     const { launch } = await readyWithin(import('./game/session.js'));
     await launch(audio, pause, app);
     pause.start();
   } catch (error) {
     console.error('Could not load the apartment', error);
+    const stage = loading.querySelector('.room-step')?.textContent ?? 'Opening room';
     loading.textContent = '';
-    pause.fail('Could not load Rage Room. Check your connection and that your browser supports WebGL 2.');
+    const reason = /WebGL/i.test(error.message) ? 'WebGL 2 unavailable. Check browser graphics acceleration.'
+      : /Loading game|Downloading|Reconnecting|Loading apartment/.test(stage)
+        ? 'Download interrupted. Check your connection and try again.'
+        : 'Exit and try XLow graphics from the main menu.';
+    pause.fail(stage + ' · ' + reason);
   }
 };

@@ -66,7 +66,7 @@ export function apartmentImages(textures, url, normals = new Set()) {
   // Keep the original compressed bytes. Context recovery must also work offline,
   // after the browser has evicted the response or the site has been updated.
   function load(download) {
-    return visit(entries, 12, async (entry) => {
+    return visit(entries, 8, async (entry) => {
       entry.blob = await download(entry.href, (response) => response.blob());
     });
   }
@@ -74,19 +74,39 @@ export function apartmentImages(textures, url, normals = new Set()) {
     // copyTo reuses one packed buffer per decoder instead of allocating an
     // ImageData and a canvas per image. Only the read can overlap; the two
     // GPU uploads below are synchronous and share their staging buffers.
-    let count = 0, xy, z;
+    let count = 0, xy, z, useCanvas = false;
+    async function pixels(bitmap, scratch) {
+      const { width, height } = bitmap;
+      if (!useCanvas) {
+        const size = 4 * width * height;
+        if (!scratch.bytes || scratch.bytes.length < size) scratch.bytes = new Uint8Array(size);
+        let frame;
+        try {
+          frame = new VideoFrame(bitmap, { timestamp: 0 });
+          const bgr = frame.format?.startsWith('BGR');
+          const packed = bgr || frame.format?.startsWith('RGB');
+          await frame.copyTo(scratch.bytes, packed ? {} : { format: 'RGBA' });
+          return { bytes: scratch.bytes, bgr };
+        } catch {
+          // Some drivers expose VideoFrame but reject copies from ImageBitmap.
+          // Keep the already compiled two-plane shaders and change only the read.
+          useCanvas = true;
+        } finally {
+          frame?.close();
+        }
+      }
+      signal.throwIfAborted();
+      scratch.bytes = null;
+      const canvas = scratch.canvas ??= document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      context.drawImage(bitmap, 0, 0);
+      return { bytes: context.getImageData(0, 0, width, height).data, bgr: false };
+    }
     async function split(bitmap, map, blue, scratch) {
       const { width, height } = bitmap, n = width * height;
-      if (!scratch.bytes || scratch.bytes.length < 4 * n) scratch.bytes = new Uint8Array(4 * n);
-      const bytes = scratch.bytes;
-      const frame = new VideoFrame(bitmap, { timestamp: 0 });
-      const bgr = frame.format?.startsWith('BGR');
-      try {
-        const packed = bgr || frame.format?.startsWith('RGB');
-        await frame.copyTo(bytes, packed ? {} : { format: 'RGBA' });
-      } finally {
-        frame.close();
-      }
+      const { bytes, bgr } = await pixels(bitmap, scratch);
       signal.throwIfAborted();
       if (!z || z.length < n) {
         xy = new Uint8Array(2 * n);
@@ -101,6 +121,7 @@ export function apartmentImages(textures, url, normals = new Set()) {
       put(renderer, map, { width, height, data: xy });
       put(renderer, blue, { width, height, data: z });
     }
+    loadingStep('Applying textures', '0 / ' + entries.length, 0);
     return visit(entries, 3, async ({ map, blob }, scratch) => {
       signal.throwIfAborted();
       // Same unpack flags as the original WebGL upload, including the data
@@ -112,7 +133,8 @@ export function apartmentImages(textures, url, normals = new Set()) {
         if (blue) await split(bitmap, map, blue, scratch);
         else put(renderer, map, bitmap);
         progress();
-        if (++count % 8 === 0) loadingStep(`Applying textures · ${count} / ${entries.length}`);
+        if (++count % 4 === 0 || count === entries.length)
+          loadingStep('Applying textures', count + ' / ' + entries.length, count / entries.length);
       } finally {
         bitmap.close();
       }
@@ -130,7 +152,8 @@ export function apartmentImages(textures, url, normals = new Set()) {
 // Don't synchronously query every uniform while the driver is still linking.
 // Yield between batches even on drivers without parallel shader compilation.
 export async function linkPrograms(renderer, signal, progress) {
-  let start = performance.now();
+  let start = performance.now(), linked = 0;
+  const count = renderer.info.programs.length;
   for (const program of renderer.info.programs) {
     while (!program.isReady() || performance.now() - start > 16) {
       await new Promise((resolve) => setTimeout(resolve, 8));
@@ -139,6 +162,7 @@ export async function linkPrograms(renderer, signal, progress) {
     }
     program.getUniforms();
     progress();
+    if (++linked % 4 === 0) loadingStep('Preparing materials', linked + ' / ' + count + ' shaders', linked / count);
   }
 }
 
@@ -178,6 +202,7 @@ export function watchGraphics(renderer, pause, draw, release) {
     }
     function lost(event) {
       event?.preventDefault();
+      if (!ready) loadingStep('Waiting for graphics to recover…');
       deadline?.stop();
       controller?.abort();
       pause?.recover(true);

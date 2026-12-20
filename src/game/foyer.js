@@ -58,9 +58,13 @@ export function createFoyer(lobby, app) {
     line.textContent = 'Bad day? We’re putting the good china out.';
     const step = document.createElement('small');
     step.className = 'room-step';
-    step.setAttribute('aria-live', 'off');
     step.textContent = 'Opening room…';
-    loading.replaceChildren(loadingMug(reduced.matches), line, step);
+    const bar = document.createElement('progress');
+    bar.setAttribute('aria-label', 'Current loading step');
+    const detail = document.createElement('small');
+    detail.className = 'room-detail';
+    detail.setAttribute('aria-live', 'off');
+    loading.replaceChildren(loadingMug(reduced.matches), line, step, bar, detail);
     if (!reduced.matches) {
       audio.entry();
       lobby.classList.add('breaking');

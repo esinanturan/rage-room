@@ -7,7 +7,7 @@ import { createMarks } from '../materials/spuren.js';
 import { debris } from '../physics/debris.js';
 import { createUndo } from '../physics/undo.js';
 import { finishDraw, linkPrograms, watchGraphics } from './apartment-images.js';
-import { loadingStep } from './apartment-load.js';
+import { buildStep, loadingStep } from './apartment-load.js';
 import { instrumentHit } from '../physics/instruments.js';
 import { timberContact } from '../physics/timber.js';
 import { seamAt } from '../textiles/textiles.js';
@@ -85,14 +85,13 @@ function primeSurfaces(renderer, scene, camera, variants, frame) {
   }
 }
 
-export async function play(data, { qa, audio, pause, app }) {
+export async function play(data, { qa, audio, pause, app, renderer }) {
   const canvas = el('figure canvas'),
     stage = el('figure');
   const mode = 'walk';
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   const running = () => pause.state === 'running';
   const { atlas, recipe, regions } = data;
-  const renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   const graphics = el('#quality');
   const quality = preset(graphics.value);
   renderer.setSize(quality.width, quality.height, false);
@@ -118,8 +117,16 @@ export async function play(data, { qa, audio, pause, app }) {
   resizeSun(quality);
   const marks = createMarks(W, H, atlas, recipe.parts, renderer),
     swing = createSwing(data.room.studio?.view, scene);
-  const room = buildRoom({ ...data, scene, marks }),
-    chips = await debris(scene, room.box, room.rear, room.optics, room.windows);
+  await buildStep('Building walls and furniture…');
+  const room = await buildRoom({
+    ...data, scene, marks,
+    progress(done, total) {
+      loadingStep('Building walls and furniture', done + ' / ' + total + ' parts', done / total);
+    },
+  });
+  await buildStep('Starting physics…');
+  const chips = await debris(scene, room.box, room.rear, room.optics, room.windows);
+  await buildStep('Preparing destructible objects…');
   const structure = createStructure(scene, room, chips, audio, camera),
     drapes = room.textiles?.drapes;
   const hand = new T.Vector3();
@@ -127,6 +134,7 @@ export async function play(data, { qa, audio, pause, app }) {
   const equipment = !!data.room.studio?.continuous && !!data.room.studio.view;
   if (equipment) packRigidSurfaces(room.parts);
   const walls = equipment ? room.parts.filter((p) => p?.role === 'wall') : [];
+  await buildStep('Setting up the view…');
   const sight = equipment ? apartmentSight(room.parts, data.room.studio.model, room.scenery) : null;
   const crew = app && createCrew(scene, camera, data.room.studio?.view);
   let shared, pass = 0;
@@ -973,12 +981,14 @@ export async function play(data, { qa, audio, pause, app }) {
       loadingStep('Preparing materials…');
       await linkPrograms(renderer, signal, progress);
       signal.throwIfAborted();
-      loadingStep('Lighting the room…');
+      await buildStep('Lighting the room…', 'The first frame can take longer on this device.');
+      signal.throwIfAborted();
       render(Infinity);
       progress();
       await finishDraw(renderer, signal);
       signal.throwIfAborted();
-      loadingStep('Finishing surfaces…');
+      await buildStep('Finishing surfaces…', 'Preparing effects for the first hit.');
+      signal.throwIfAborted();
       film.material.uniforms.roomProbe.value = scene.environment;
       primeSurfaces(renderer, scene, camera, variants, contact.frame);
       progress();
@@ -997,6 +1007,7 @@ export async function play(data, { qa, audio, pause, app }) {
     });
   }
   if (equipment) {
+    await buildStep('Preparing graphics…');
     await watchGraphics(renderer, pause, drawApartment, releaseApartment);
     // Apartment lighting installs its shadow hook on the first probe. Prepare
     // paint before Three builds each subsequent pass, including the mirror

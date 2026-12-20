@@ -20,6 +20,10 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run assets
+      - name: Build smaller apartment textures
+        run: |
+          python3 -m pip install --target "$RUNNER_TEMP/images" --only-binary=:all: Pillow==12.2.0
+          PYTHONPATH="$RUNNER_TEMP/images" python3 scripts/textures.py
       - run: npm test
       - run: npm run build
       - name: Set the public URLs and verify the static app directory
