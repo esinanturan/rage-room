@@ -750,6 +750,14 @@ export function apartmentLight(model, box) {
         .replace('#include <opaque_fragment>', finish)}`;
   }
   let invalidateSun;
+  function resizeSun(width) {
+    const shadow = sun.shadow;
+    if (shadow.mapSize.x === width) return false;
+    shadow.mapSize.set(width, width / 2);
+    shadow.map?.setSize(width, width / 2);
+    invalidateSun?.();
+    return true;
+  }
   function prepare(renderer, scene) {
     dayExposure.value = 0;
     invalidateSun?.();
@@ -771,5 +779,5 @@ export function apartmentLight(model, box) {
       return mirror?.render(renderer, scene, camera, parts, sight);
     };
   }
-  return { prepare, shade, update: field.update, reflect };
+  return { prepare, shade, update: field.update, reflect, resizeSun };
 }

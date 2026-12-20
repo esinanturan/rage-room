@@ -322,6 +322,57 @@ body.in-game {
 .pause-actions .primary:hover:not(:disabled) {
   background: #fff;
 }
+.quality {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: relative;
+  font-size: 14px;
+  font-weight: 550;
+  border-radius: 24px;
+}
+.quality select {
+  appearance: none;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: inherit;
+  min-height: 44px;
+  padding: 0 32px 0 12px;
+  cursor: pointer;
+}
+.quality option {
+  color: white;
+  background: #211d1b;
+}
+.quality::after {
+  content: '';
+  position: absolute;
+  right: 15px;
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+  pointer-events: none;
+}
+.pause .quality {
+  margin-top: 8px;
+  padding-left: 16px;
+  border: 1px solid #ffffff4a;
+  background: #ffffff12;
+}
+.pause .quality select {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  color: #f1ffd2;
+}
+.game:not([data-loaded]) .quality,
+.game[data-state='failed'] .quality {
+  display: none;
+}
 #sound[aria-pressed='false'] {
   color: #fffa;
 }
@@ -667,6 +718,25 @@ body:has(dialog[open]) {
   right: max(4vw, 16px, env(safe-area-inset-right));
   width: auto;
   gap: 11px;
+}
+.top .quality svg {
+  position: absolute;
+  left: 14px;
+  width: 17px;
+  pointer-events: none;
+}
+.top .quality select {
+  padding-left: 40px;
+  field-sizing: content;
+}
+@media (max-width: 430px) {
+  .apartment .top #menu-sound[aria-pressed='false']::before,
+  .top .quality svg {
+    display: none;
+  }
+  .top .quality select {
+    padding-left: 14px;
+  }
 }
 .apartment .top .round,
 .apartment dialog .close {

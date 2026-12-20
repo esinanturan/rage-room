@@ -6,6 +6,51 @@ import { apartmentSight } from '../src/render/sight.js';
 import { trianglePages } from '../src/render/triangle-pages.js';
 
 const box = [-2.2, 2.2, -4.65, 8.85, 2.74];
+
+test('a steady window view reuses the same sky triangles and restores the full city on camera motion', () => {
+  const model = new T.Group();
+  const g = new T.BufferGeometry();
+  g.setAttribute('position', new T.Float32BufferAttribute([4, 1, 0, 4, 1.1, 0, 4, 1, 0.1, -4, 1, 0], 3));
+  const indices = Uint16Array.from({ length: 32 * 768 }, (_, i) => Math.floor(i / 768) % 2 ? 3 : i % 3);
+  g.setIndex(new T.BufferAttribute(indices, 1));
+  const city = new T.Mesh(g, new T.MeshBasicMaterial());
+  city.name = 'city';
+  model.add(city);
+  const mesh = panel(0.02, 1, 1, 1.8, 1, 0);
+  const parts = [{ mesh, role: 'window', box: mesh.geometry.boundingBox, center: new T.Vector3(1.8, 1, 0) }];
+  const sight = apartmentSight(parts, model, []);
+  const camera = new T.PerspectiveCamera(70, 1, 0.01, 50);
+  camera.position.set(0, 1, 0);
+  camera.lookAt(1, 1, 0);
+  camera.updateMatrixWorld();
+  const frame = { width: 100, height: 100, scissor: new T.Vector4(25, 25, 50, 50) };
+  const render = (crop) => {
+    sight.prepare(camera, crop);
+    sight.cull(false);
+  };
+  render();
+  assert.equal(g.groups.length, 16);
+  const original = g.groups.flatMap(({ start, count }) => [...indices.subarray(start, start + count)]);
+  sight.restore();
+  render(frame);
+  const packed = city.geometry;
+  assert.notEqual(packed, g);
+  assert.deepEqual([...packed.index.array.subarray(0, packed.drawRange.count)], original);
+  const version = packed.index.version;
+  sight.restore();
+  render(frame);
+  assert.equal(city.geometry.index.version, version);
+  sight.restore();
+  assert.equal(city.geometry, g);
+  assert.equal(g.groups.length, 0);
+  camera.rotateY(Math.PI);
+  camera.updateMatrixWorld();
+  render();
+  assert.equal(city.visible, false);
+  sight.restore();
+  assert.ok(city.visible);
+});
+
 function field() {
   const { uniform, update } = windowField(box),
     map = uniform.dayField.value;

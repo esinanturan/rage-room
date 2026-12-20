@@ -633,6 +633,7 @@ export async function loadApartment(colors) {
     scenery,
     continuous: true,
     prepare: light.prepare,
+    resizeSun: light.resizeSun,
     updateLight: light.update,
     reflect: light.reflect(mirror),
   };

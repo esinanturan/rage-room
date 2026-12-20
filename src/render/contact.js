@@ -225,10 +225,22 @@ const composite = `
     #include <colorspace_fragment>
   }`;
 
-export function contactLighting(renderer, camera, width, height, apartment = false) {
+// The smallest preset skips the screen-space passes, retaining the room's
+// direct light, shadow map, material shading, mirror and colour conversion.
+const direct = `
+  uniform sampler2D picture;
+  void main(){
+    vec2 uv=gl_FragCoord.xy/resolution;
+    vec2 radius=(uv-.5)*vec2(1.42,1.14);
+    gl_FragColor=vec4(texture2D(picture,uv).rgb*(1.-.34*dot(radius,radius)),1.);
+    #include <colorspace_fragment>
+  }`;
+
+export function contactLighting(renderer, camera, quality, apartment = false) {
+  const { width, height, samples } = quality;
   const zBuffer = new T.DepthTexture(width, height, T.UnsignedIntType);
   const frame = new T.WebGLRenderTarget(width, height, {
-    samples: Math.min(4, renderer.capabilities.maxSamples),
+    samples: Math.min(samples, renderer.capabilities.maxSamples),
     depthTexture: zBuffer,
     colorSpace: T.SRGBColorSpace,
   });
@@ -268,15 +280,27 @@ export function contactLighting(renderer, camera, width, height, apartment = fal
     combine = pass(composite),
     triangle = new T.Mesh(geometry, gather);
   const bright = apartment ? pass(highlights) : null;
+  const simple = apartment ? pass(direct) : null;
+  let useContacts = !apartment || quality.contacts;
+  function resize({ width, height, samples, contacts }) {
+    frame.setSize(width, height);
+    frame.samples = Math.min(samples, renderer.capabilities.maxSamples);
+    mask.setSize(width / 2, height / 2);
+    glow?.setSize(width / 8, height / 8);
+    uniforms.resolution.value.set(width, height);
+    uniforms.focal.value = height * 0.5 * camera.projectionMatrix.elements[5];
+    useContacts = !apartment || contacts;
+  }
   triangle.frustumCulled = false;
   // Redraw the cached scene below a moving foreground without gathering
   // contacts again when neither the eye nor the room has changed.
   function resolve() {
     renderer.setRenderTarget(null);
-    triangle.material = combine;
+    triangle.material = useContacts ? combine : simple;
     renderer.render(triangle, camera);
   }
   function finish(travel) {
+    if (!useContacts) return resolve();
     if (apartment) {
       const m = camera.matrixWorld.elements;
       uniforms.travelling.value = travel.lengthSq() > 0;
@@ -297,5 +321,5 @@ export function contactLighting(renderer, camera, width, height, apartment = fal
     renderer.render(triangle, camera);
     resolve();
   }
-  return { frame, finish, resolve };
+  return { frame, finish, resolve, resize };
 }

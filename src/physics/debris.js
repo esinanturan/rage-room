@@ -723,6 +723,10 @@ export async function debris(scene, box, returnWall, optics, windows = []) {
       return bodies.length;
     },
     active: fx.count,
+    get fluttering() {
+      // Paper's vertex shader keeps folding even when its body is asleep.
+      return groups.paper.count > 0;
+    },
     get awake() {
       let i = 0;
       for (const o of bodies) if (!world.getRigidBody(o.handle).isSleeping()) i++;

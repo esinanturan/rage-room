@@ -13,6 +13,32 @@ function setup() {
 }
 const pose = (x, z) => [x, 0, z, 0, 0, 0, 1];
 
+test('the redraw covers both silhouettes, ignores stationary suits and falls back for other views', () => {
+  const { crew, camera } = setup();
+  const frame = { width: 1600, height: 1000, scissor: new T.Vector4() };
+  crew.pose('still', pose(2.5, -3));
+  crew.pose('moving', pose(-1, -3));
+  crew.step(1);
+  crew.prepare();
+  crew.pose('moving', pose(0.5, -3));
+  crew.step(1);
+  assert.ok(crew.prepare(frame));
+  const { x, y, z: width, w: height } = frame.scissor;
+  const screenX = (at) => (new T.Vector3(at, 0, -3).project(camera).x + 1) * 800;
+  assert.ok(x < screenX(-1.25) && x + width > screenX(0.75));
+  assert.ok(x + width < screenX(2.2) && y < 500 && y + height > 500);
+  crew.views(camera.clone());
+  crew.step(0.016);
+  assert.equal(crew.prepare(frame), false);
+  crew.views();
+  camera.rotateY(0.2);
+  camera.updateMatrixWorld();
+  crew.step(0.016);
+  assert.equal(crew.prepare(frame), false);
+  crew.members([]);
+  assert.equal(crew.prepare(frame), false);
+});
+
 test('unseen movement stays cheap, including transitions into and out of view', () => {
   const { crew, camera } = setup();
   crew.pose('one', pose(0, 3));

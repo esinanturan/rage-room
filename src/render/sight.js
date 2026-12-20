@@ -1,9 +1,9 @@
-import { Box3, Frustum, Matrix4, Vector3 } from 'three';
+import { Box3, BufferAttribute, BufferGeometry, DynamicDrawUsage, Frustum, Matrix4, Vector3 } from 'three';
 import { isIdentity, maxProjection, surfaceBounds } from './surface-bounds.js';
 import { trianglePages } from './triangle-pages.js';
 
-// The skyline is one indexed mesh per finish, in street order. Keep the
-// original GPU buffers: a visible run is a draw range, not a new index upload.
+// The skyline is one indexed mesh per finish, in street order. While walking,
+// select runs in the original index buffer without uploading any geometry.
 function streets(mesh) {
   const g = mesh.geometry,
     index = g.index.array,
@@ -22,11 +22,42 @@ function streets(mesh) {
     original = g.groups,
     runs = [],
     pool = [];
-  function select(visible) {
+  // A stationary eye often sees dozens of disjoint runs through the same
+  // window. Pack those indices once, in order, sharing the original vertices.
+  // Bound the extra storage and keep using runs for rapidly changing views.
+  let packed;
+  const capacity = Math.min(index.length, 384 * 1024);
+  function pack(length) {
+    if (!packed) {
+      packed = new BufferGeometry();
+      packed.attributes = g.attributes;
+      packed.boundingSphere = g.boundingSphere;
+      packed.setIndex(new BufferAttribute(new index.constructor(capacity), 1).setUsage(DynamicDrawUsage));
+      g.addEventListener('dispose', () => packed.dispose());
+    }
+    const dst = packed.index;
+    let offset = 0;
+    for (const { start, count } of runs) {
+      dst.array.set(index.subarray(start, start + count), offset);
+      offset += count;
+    }
+    packed.setDrawRange(0, length);
+    dst.clearUpdateRanges();
+    dst.addUpdateRange(0, length);
+    dst.needsUpdate = true;
+  }
+  const selected = new Uint8Array(pages.length);
+  let ready = false;
+  function select(visible, partial) {
     let count = 0,
+      length = 0,
+      same = partial,
       last;
     for (let i = 0; i < pages.length; i++) {
-      if (!visible(pages[i])) continue;
+      const show = Number(visible(pages[i]));
+      if (selected[i] !== show) same = false;
+      selected[i] = show;
+      if (!show) continue;
       const start = i * stride;
       if (!last || last.start + last.count !== start) {
         last = pool[count] ??= { materialIndex: 0 };
@@ -34,13 +65,23 @@ function streets(mesh) {
         last.count = 0;
         runs[count++] = last;
       }
-      last.count += Math.min(stride, index.length - start);
+      const size = Math.min(stride, index.length - start);
+      last.count += size;
+      length += size;
     }
     runs.length = count;
+    if (!same) ready = false;
+    if (same && count > 3 && length <= capacity) {
+      if (!ready) pack(length);
+      ready = true;
+      mesh.geometry = packed;
+      return;
+    }
     g.groups = runs;
     mesh.material = materials;
   }
   function restore() {
+    mesh.geometry = g;
     g.groups = original;
     mesh.material = material;
   }
@@ -60,7 +101,10 @@ export function apartmentSight(parts, model, scenery) {
     portals = [],
     city = [],
     batches = new Set();
-  let player;
+  let player, partial;
+  const excluded = [],
+    candidates = [];
+  let cached = false;
   // Three draws the shadow map before it calls onBeforeRender. Select only
   // for the player's eye, even when the same mesh is in the mirror or probe.
   function paged(mesh) {
@@ -182,12 +226,39 @@ export function apartmentSight(parts, model, scenery) {
     }
     return false;
   }
-  function prepare(camera) {
+  const crop = new Matrix4();
+  function prepare(camera, frame) {
     player = camera;
+    partial = !!frame;
+    if (!partial) cached = false;
     eye.copy(camera.position);
-    frustum.setFromProjectionMatrix(
-      clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
-    );
+    clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    if (partial && !cached) frustum.setFromProjectionMatrix(clip);
+    if (!partial || !cached) prepareWalls();
+    if (partial) {
+      if (!cached) {
+        // Only suits move until the next full draw. Classify the stationary
+        // apartment once, then test just the survivors against each crop.
+        excluded.length = candidates.length = 0;
+        for (const mesh of fixed) {
+          if (!mesh.visible || !mesh.geometry.boundingBox) continue;
+          const b = surfaceBounds(mesh.geometry.boundingBox, mesh.matrix, bounds);
+          if (!inView(b) || occluded(b)) excluded.push(mesh);
+          else candidates.push(mesh);
+        }
+        cached = true;
+      }
+      // Narrow the culling planes only. Rasterization keeps the original
+      // projection, pixel coordinates, material derivatives and MSAA grid.
+      const { width, height, scissor } = frame;
+      const { x, y, z: w, w: h } = scissor;
+      crop.makeScale(width / w, height / h, 1);
+      crop.setPosition((width - 2 * x - w) / w, (height - 2 * y - h) / h, 0);
+      clip.premultiply(crop);
+    }
+    frustum.setFromProjectionMatrix(clip);
+  }
+  function prepareWalls() {
     spans.length = 0;
     for (const w of panels) {
       const origin = w.side ? eye.x : eye.z,
@@ -246,10 +317,14 @@ export function apartmentSight(parts, model, scenery) {
         portals.push(p);
       }
       if (portals.length) {
-        for (const street of city) street.select(streetVisible);
+        for (const street of city) street.select(streetVisible, partial);
       } else for (const mesh of outside) if (mesh.visible) hide(mesh);
     }
-    if (!shadows) cullSurfaces(false);
+    if (partial) {
+      for (const mesh of excluded) if (mesh.visible) hide(mesh);
+      for (const mesh of candidates)
+        if (mesh.visible && !inView(surfaceBounds(mesh.geometry.boundingBox, mesh.matrix, bounds))) hide(mesh);
+    } else if (!shadows) cullSurfaces(false);
   }
   function cullSurfaces(keepCasters) {
     for (const mesh of fixed) {

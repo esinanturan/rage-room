@@ -63,6 +63,7 @@ export function createCrew(scene, camera) {
     { geometry: box, material: stripe },
   ];
   let dirty = false,
+    removed = false,
     colorsChanged = false;
   // Capture both views that contributed to the cached room. Suits don't cast
   // shadows, so animation outside both views can't change the cached picture.
@@ -82,12 +83,53 @@ export function createCrew(scene, camera) {
     bounds.center.y -= 0.64;
     return front.intersectsSphere(bounds) || (reflected && mirror.intersectsSphere(bounds));
   }
+  // The rig lives outside the scene. Until updateMatrixWorld its matrices
+  // still describe the last image, including the old arm and leg positions.
+  const damage = new T.Box2(),
+    transform = new T.Matrix4(),
+    corner = new T.Vector4(),
+    pixel = new T.Vector2();
+  function include({ root, parts }) {
+    bounds.center.setFromMatrixPosition(root.matrixWorld);
+    bounds.center.y -= 0.64;
+    if (!front.intersectsSphere(bounds)) return true;
+    for (const { parent, local, batch } of parts) {
+      transform.multiplyMatrices(clip, parent.matrixWorld).multiply(local);
+      const h = batch.geometry === capsule ? 1 : 0.5;
+      for (let i = 0; i < 8; i++) {
+        corner.set(i & 1 ? 0.5 : -0.5, i & 2 ? h : -h, i & 4 ? 0.5 : -0.5, 1).applyMatrix4(transform);
+        // A bound straddling the eye cannot be projected conservatively.
+        if (corner.w <= 0) return false;
+        damage.expandByPoint(pixel.set(corner.x / corner.w, corner.y / corner.w));
+      }
+    }
+    return true;
+  }
+  function crop(frame) {
+    const { width, height, scissor } = frame;
+    const { min, max } = damage;
+    // Leave a guard for sample coverage and derivatives at silhouettes.
+    const x = Math.max(0, Math.floor((min.x + 1) * width / 2) - 2),
+      y = Math.max(0, Math.floor((min.y + 1) * height / 2) - 2),
+      right = Math.min(width, Math.ceil((max.x + 1) * width / 2) + 2),
+      top = Math.min(height, Math.ceil((max.y + 1) * height / 2) + 2);
+    if (right <= x || top <= y || (right - x) * (top - y) > width * height * 0.9) return false;
+    scissor.set(x, y, right - x, top - y);
+    return true;
+  }
   // Keep the articulated transforms off the scene graph. Submit all suits in
   // four draws, sharing the same matrices between the eye and the mirror.
   const matrix = new T.Matrix4();
-  function prepare() {
-    if (!dirty) return;
+  function prepare(frame) {
+    if (!dirty) return false;
+    let partial =
+      !!frame &&
+      !reflected &&
+      !removed &&
+      transform.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).equals(clip);
+    damage.makeEmpty();
     dirty = false;
+    removed = false;
     for (const batch of batches) {
       const needed = players.size * batch.perSuit;
       if (needed && (!batch.mesh || batch.mesh.instanceMatrix.count < needed)) {
@@ -104,9 +146,15 @@ export function createCrew(scene, camera) {
       }
       if (batch.mesh) batch.mesh.count = 0;
     }
-    for (const { root, parts } of players.values()) {
+    for (const p of players.values()) {
+      const { root, parts } = p;
+      const moved = p.changed;
+      p.changed = false;
+      if (partial && moved && p.drawn) partial = include(p);
+      p.drawn = root.visible;
       if (!root.visible) continue;
       root.updateMatrixWorld();
+      if (partial && moved) partial = include(p);
       for (const { parent, local, color, batch } of parts) {
         const mesh = batch.mesh;
         if (colorsChanged && color) mesh.setColorAt(mesh.count, color);
@@ -122,6 +170,7 @@ export function createCrew(scene, camera) {
       if (colorsChanged && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
     colorsChanged = false;
+    return partial && crop(frame);
   }
   const angles = new T.Euler(0, 0, 0, 'YXZ'),
     rotation = new T.Quaternion();
@@ -166,7 +215,7 @@ export function createCrew(scene, camera) {
   }
   function remove(id) {
     players.delete(id);
-    dirty = colorsChanged = true;
+    dirty = colorsChanged = removed = true;
   }
   return {
     views,
@@ -214,7 +263,7 @@ export function createCrew(scene, camera) {
           p.stride < 0.002
         )
           continue;
-        dirty = true;
+        dirty = p.changed = true;
         changed ||= inView(root);
         if (root.visible !== visible) colorsChanged = true;
         root.visible = visible;

@@ -3,6 +3,7 @@ import { createAudio } from './game/audio.js';
 import { createFoyer } from './game/foyer.js';
 import { readyWithin } from './game/apartment-load.js';
 import { createPause, lockPointer } from './game/pause.js';
+import { setupQuality } from './game/quality.js';
 
 const lobby = document.querySelector('#lobby');
 const game = document.querySelector('#game');
@@ -10,6 +11,7 @@ const help = document.querySelector('#help');
 const sound = document.querySelector('#sound');
 const loading = document.querySelector('#start');
 const canvas = game.querySelector('canvas');
+setupQuality(document.querySelectorAll('.quality select'));
 
 if (location.hash) history.replaceState(history.state, '', location.pathname + location.search);
 document.querySelector('#how-to').onclick = () => help.showModal();

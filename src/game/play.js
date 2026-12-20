@@ -21,6 +21,7 @@ import { createCan } from '../materials/spray-kit.js';
 import { advanceContact } from '../physics/tool-contact.js';
 import { buildRoom } from './room.js';
 import { contactLighting } from '../render/contact.js';
+import { preset } from './quality.js';
 import { apartmentSight } from '../render/sight.js';
 import { wetFilm } from '../materials/wet.js';
 import { crackMaterial } from '../physics/panes.js';
@@ -91,9 +92,9 @@ export async function play(data, { qa, audio, pause, app }) {
   const running = () => pause.state === 'running';
   const { atlas, recipe, regions } = data;
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  const width = W,
-    height = H;
-  renderer.setSize(width, height, false);
+  const graphics = el('#quality');
+  const quality = preset(graphics.value);
+  renderer.setSize(quality.width, quality.height, false);
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
   const scene = new T.Scene();
@@ -104,7 +105,12 @@ export async function play(data, { qa, audio, pause, app }) {
     0.022,
     data.room.studio?.continuous ? 4000 : 30,
   );
-  const contact = contactLighting(renderer, camera, width, height, data.room.studio?.continuous);
+  const contact = contactLighting(renderer, camera, quality, data.room.studio?.continuous);
+  const resizeSun = (mode) => {
+    const width = Math.min(mode.shadowWidth, renderer.capabilities.maxTextureSize);
+    if (data.room.studio?.resizeSun?.(width)) renderer.shadowMap.needsUpdate = true;
+  };
+  resizeSun(quality);
   const marks = createMarks(W, H, atlas, recipe.parts, renderer),
     swing = createSwing(data.room.studio?.view, scene);
   const room = buildRoom({ ...data, scene, marks }),
@@ -698,18 +704,31 @@ export async function play(data, { qa, audio, pause, app }) {
   const showArm = () => !drapes?.held;
   const poseArm = (age) =>
     swing.pose(age, 0.49 + 0.51 * room.power.value, input.gait, camera, poseTime, reduced.matches);
-  function renderRoom(mist) {
+  graphics.addEventListener('change', () => {
+    const next = preset(graphics.value);
+    renderer.setSize(next.width, next.height, false);
+    contact.resize(next);
+    resizeSun(next);
+    dirty = true;
+  });
+  let hadMist = false;
+  function renderRoom(mist, crewOnly = false) {
     const lit = room.shell.visible;
-    crew?.prepare();
+    // A restored rug has new geometry. Resolve its bounds before lighting,
+    // without rebuilding the coarse light field for every moving thread.
+    const relight = renderer.shadowMap.needsUpdate;
+    if (lit && room.textiles?.tick(clock)) renderer.shadowMap.needsUpdate = true;
+    const reuse = crewOnly && lit && !mist && !hadMist && !chips.fluttering && !renderer.shadowMap.needsUpdate;
+    const partial = crew?.prepare(reuse ? contact.frame : null);
+    hadMist = !!mist;
     if (lit) {
-      // A restored rug has new geometry. Resolve its bounds before lighting,
-      // without rebuilding the coarse light field for every moving thread.
-      const relight = renderer.shadowMap.needsUpdate;
-      if (room.textiles?.tick(clock)) renderer.shadowMap.needsUpdate = true;
       if (relight) data.room.studio?.updateLight?.(room.selected);
-      sight?.prepare(camera);
-      const mirror = data.room.studio?.reflect?.(renderer, scene, camera, room.parts, sight);
-      crew?.views(mirror);
+      sight?.prepare(camera, partial && contact.frame);
+      if (!partial) {
+        const mirror = data.room.studio?.reflect?.(renderer, scene, camera, room.parts, sight);
+        crew?.views(mirror);
+      }
+      contact.frame.scissorTest = !!partial;
       renderer.setRenderTarget(contact.frame);
     }
     // Keep the vapour in the depth-tested room pass, out of the mirror,
@@ -719,14 +738,17 @@ export async function play(data, { qa, audio, pause, app }) {
     renderer.render(scene, camera);
     sight?.restore();
     if (mist) scene.remove(mist);
-    if (lit) contact.finish(input.gait.travel);
+    if (lit) {
+      contact.frame.scissorTest = false;
+      contact.finish(input.gait.travel);
+    }
   }
-  function render(age) {
+  function render(age, crewOnly) {
     if (room.windows.length) audio.courtyard(room.windows, camera.position);
     const arm = showArm(),
       mist = arm && poseArm(age);
     if (arm && held && tool === 'saw') swing.withVibration(camera, renderRoom);
-    else renderRoom(mist);
+    else renderRoom(mist, crewOnly);
     if (arm) swing.draw(renderer);
   }
   function wake() {
@@ -801,7 +823,7 @@ export async function play(data, { qa, audio, pause, app }) {
       }
       if (advance || contactNow || held) structure.draw(clock);
       room.tick(clock);
-      render(age);
+      render(age, crewMoved && !dirty && !advance && !fabric && poseTime >= sprayUntil);
       lastPose = at;
       if (dirty || structure.awake) reticlePending = true;
       dirty = false;

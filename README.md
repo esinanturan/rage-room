@@ -34,6 +34,20 @@ On a touchscreen, drag the left stick to move and swipe the room to look around.
 
 The drill and West Coast stations each play three tracks. Put the spray can away to resume your drill track where you left off. The sound switch mutes music and effects together.
 
+## Graphics quality
+
+Choose a preset beside the sound button before playing, or press **Esc** and change **Graphics** during a round. Each player chooses independently. The browser remembers the selection when local storage is available.
+
+| Preset | Game resolution | Sun shadow map | Room anti-aliasing | Screen-space lighting |
+| --- | --- | --- | --- | --- |
+| XLow | 768 × 480 | 1024 × 512 | Off | Off |
+| Low | 1024 × 640 | 2048 × 1024 | Off | On |
+| Medium | 1280 × 800 | 2048 × 1024 | Up to 4× | On |
+| High (default) | 1600 × 1000 | 4096 × 2048 | Up to 4× | On |
+| Ultra High | 2048 × 1280 | 4096 × 2048 | Up to 4× | On |
+
+High preserves the original rendering settings. For slower devices try Medium first, then Low or XLow. XLow skips screen-space contact shading, reflections, glow and motion blur. The mirror, collision geometry, physics and multiplayer interactions stay active in every mode. The initial apartment download is the same for all presets.
+
 ## Free4Talk multiplayer
 
 To play on different devices, open your Free4Talk room with `?app-store-dev=true` and choose **App Store → Add New App**. Use **Rage Room** and the endpoint `https://esinanturan.github.io/rage-room/app` without a trailing slash. Only the host needs to add the app.
