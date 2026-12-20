@@ -126,7 +126,8 @@ start.onclick = async (event) => {
   const pause = createPause(game, { pauseOnBlur: !app });
   pause.listen((state) => audio.setPaused(state !== 'running'));
   canvas.focus({ preventScroll: true });
-  lockPointer(canvas);
+  // Leave the drill buttons clickable until the first shot in Poligon.
+  if (!startingRange) lockPointer(canvas);
   function backToMenu() {
     audio.setPaused(true);
     const url = new URL(location.href);

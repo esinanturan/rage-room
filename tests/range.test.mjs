@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { lanes, eye, radius, score, validAim, rangeMatch } from '../src/range/match.js';
+import { countdown, duration, interval, laneAt, slide, turn } from '../src/range/drills.js';
 
 test('each Poligon paper scores the same at all three distances', () => {
   lanes.forEach(([x, y, d], i) => {
@@ -16,7 +17,7 @@ test('each Poligon paper scores the same at all three distances', () => {
   for (const aim of [null, [Infinity, 0], [0, NaN], [0], [4, 9], ['0', 0]]) assert.ok(!validAim(aim));
 });
 
-function room() {
+function room(clock) {
   const members = [{ id: 'a', role: 'OWNER' }, { id: 'b', role: 'GUEST' }, { id: 'c', role: 'GUEST' }];
   const handlers = new Map();
   return id => {
@@ -30,7 +31,7 @@ function room() {
         for (const peer of ids) handlers.get(peer)?.(id, structuredClone(data));
       },
     }, {
-      clear() { events.length = 0; },
+      clock, clear() { events.length = 0; },
       status() {},
       impact(...args) { events.push(args); },
       point(...args) { sights.push(args); },
@@ -66,10 +67,107 @@ test('guests reject forged and malformed range states', () => {
   const join = room();
   join('a');
   const guest = join('b');
-  const state = { type: 'poligon', op: 'state', round: 'reset', seq: 1, holes: [], records: [['c', [50, 5]]] };
+  const state = { type: 'poligon', op: 'state', round: 'reset', mode: 'practice', time: 10, seq: 1,
+    holes: [], records: [['c', [50, 5]]] };
   guest.receive('c', state);
+  guest.receive('a', { ...state, mode: 'invalid' });
+  guest.receive('a', { ...state, time: NaN });
   guest.receive('a', { ...state, holes: [{ 0: 'c', 1: [0, 0] }] });
   guest.receive('a', { ...state, records: [['c', [NaN, 0]]] });
   assert.equal(guest.game.records.size, 0);
   assert.equal(guest.events.length, 0);
+});
+
+test('all moving bullseyes remain visible and a turning paper scores in its own coordinates', () => {
+  for (const time of [125, 850, 2600, 4600]) {
+    lanes.forEach(([x, y, d], i) => {
+      const aim = [(x + slide(i, time)) / d, (y - eye) / d];
+      const hit = score(aim, 'moving', time);
+      assert.equal(hit.lane, i);
+      assert.equal(hit.points, 10);
+    });
+  }
+  const time = interval('popup') + 85, angle = turn('popup', time);
+  const [x, y, d] = lanes[laneAt(1)], u = 0.13, v = 0.07;
+  const depth = d + u * Math.sin(angle);
+  const hit = score([(x + u * Math.cos(angle)) / depth, (y + v - eye) / depth], 'popup', time);
+  assert.ok(Math.abs(hit.u - u) < 1e-8 && Math.abs(hit.v - v) < 1e-8);
+  assert.equal(score([0, 0], 'popup', time).lane, -1);
+});
+
+test('the owner chooses the drill and a late guest restores moving holes at shot time', () => {
+  let ms = 100;
+  const join = room(() => ms), owner = join('a'), guest = join('b');
+  guest.game.restart('moving');
+  assert.equal(owner.game.mode, 'practice');
+  owner.game.restart('moving');
+  ms += 850;
+  assert.equal(guest.game.mode, 'moving');
+  guest.game.fire([slide(2, 850) / 5, 0]);
+  assert.deepEqual(owner.game.records.get('b'), [10, 1]);
+  ms += 1600;
+  const late = join('c');
+  assert.equal(late.game.elapsed(), 2450);
+  assert.deepEqual(late.events[0].slice(1, 3), [owner.events[0][1], true]);
+  owner.game.restart('popup');
+  assert.equal(guest.game.records.size, 0);
+  assert.equal(late.game.mode, 'popup');
+});
+
+test('fresh pop-ups have clean paper and expired waves still count toward the score', () => {
+  let ms = 0;
+  const join = room(() => ms), owner = join('a');
+  owner.game.restart('popup');
+  ms += 300;
+  owner.game.fire([0, 0]);
+  ms += interval('popup');
+  const guest = join('b');
+  assert.deepEqual(guest.game.records.get('a'), [10, 1]);
+  assert.equal(guest.events.length, 0);
+  guest.game.fire([0, 0]);
+  assert.deepEqual(owner.game.records.get('b'), [0, 1]);
+  const [x, y, d] = lanes[laneAt(1)];
+  ms += 200;
+  guest.game.fire([x / d, (y - eye) / d]);
+  const late = join('c');
+  assert.equal(late.events.length, 1);
+  assert.equal(late.events[0][1].points, 10);
+});
+
+test('a shared time trial has a countdown, fixed deadline, late join and fresh replay', () => {
+  let ms = 1000;
+  const join = room(() => ms), owner = join('a'), guest = join('b');
+  owner.game.restart('trial');
+  guest.game.fire([0, 0]);
+  assert.equal(owner.game.records.size, 0);
+  owner.game.pause(true);
+  ms += countdown + 500;
+  guest.game.fire([0, 0]);
+  assert.deepEqual(owner.game.records.get('b'), [10, 1]);
+  ms += duration - 501;
+  const late = join('c');
+  assert.equal(late.game.elapsed(), duration - 1);
+  assert.ok(late.game.live);
+  ms++;
+  late.game.fire([0, 0]);
+  owner.game.fire([0, 0]);
+  assert.ok(!guest.game.live);
+  assert.equal(owner.game.records.size, 1);
+  owner.game.restart();
+  assert.equal(late.game.elapsed(), -countdown);
+  assert.equal(guest.game.records.size, 0);
+});
+
+test('a solo time trial only advances while playing', () => {
+  let ms = 0;
+  const solo = rangeMatch(null, { clock: () => ms, status() {}, clear() {}, impact() {} });
+  solo.start();
+  solo.restart('trial');
+  ms += countdown + 250;
+  solo.pause(true);
+  ms += 40000;
+  solo.pause(false);
+  assert.equal(solo.elapsed(), 250);
+  solo.fire([0, 0]);
+  assert.deepEqual(solo.records.get('local'), [10, 1]);
 });

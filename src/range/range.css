@@ -92,5 +92,135 @@
   }
   .range-touch #range-aim { left: 20px; }
   .range-touch #range-fire { right: 18px; width: 86px; height: 86px; background: #c54f16be; }
-  .range-touch #range-load { right: 112px; bottom: 50px; }
+  .range-touch #range-load { right: 112px; bottom: 72px; }
+}
+
+/* The same controls are available in the pause dialog under pointer lock. */
+.range-drills, .range-drill-info, .range-message {
+  background: #10171cf0;
+  border: 1px solid #ffffff30;
+  border-radius: 8px;
+  box-shadow: 0 4px 18px #0004;
+}
+.range-drills {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  padding: 4px;
+  gap: 3px;
+}
+.range-hud .range-drills {
+  position: absolute;
+  left: max(16px, env(safe-area-inset-left));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  pointer-events: auto;
+}
+.game .range-drills button {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  padding: 0 11px;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  font: 650 13px/1 system-ui, sans-serif;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition: background-color 130ms;
+}
+.game .range-drills button:enabled:hover { background: #ffffff1a; }
+.game .range-drills button[aria-pressed=true] { color: #161a1c; background: #ffa451; }
+.game .range-drills button[aria-pressed=true]:enabled:hover { background: #ffc07c; }
+.game .range-drills button:disabled { cursor: default; opacity: 1; }
+.game .range-drills svg { width: 17px; height: 17px; stroke-width: 1.8; }
+.range-drills kbd {
+  padding: 2px 4px;
+  font: 600 10px var(--mono);
+  border: 1px solid;
+  border-radius: 3px;
+  opacity: .7;
+}
+.range-caption {
+  font: 550 13px/1.3 system-ui, sans-serif;
+  margin: 16px 0 7px;
+  text-align: center;
+}
+.pause .range-drills { grid-template-columns: 1fr 1fr; }
+.pause .range-drills button { justify-content: flex-start; }
+.pause .range-drills kbd { margin-left: auto; }
+.range-hint {
+  left: max(16px, env(safe-area-inset-left));
+  bottom: calc(max(16px, env(safe-area-inset-bottom)) + 60px);
+  transform: none;
+  padding: 8px 12px;
+  font-weight: 500;
+}
+.range-drill-info, .range-message {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+}
+.range-drill-info {
+  top: calc(max(14px, env(safe-area-inset-top)) + 41px);
+  padding: 8px 13px;
+  border-radius: 5px;
+  overflow: hidden;
+  font: 700 12px/1.1 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+.range-drill-info strong { color: #ffac60; }
+.range-drill-info time { font-size: 16px; color: #d7fb88; }
+.range-drill-info .urgent { color: #ff866a; }
+.range-drill-info i {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: #ffac60;
+  transform-origin: left;
+}
+.range-message {
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+  flex-direction: column;
+  gap: 8px;
+  font: bold 26px/1.15 var(--mono);
+  padding: 20px 26px;
+}
+.range-message small { font-size: 13px; color: #ffac60; text-transform: uppercase; letter-spacing: 2px; }
+.range-message b { font-size: 36px; }
+.range-message span { font: 500 13px/1.3 system-ui, sans-serif; }
+@media (max-width: 850px), (any-pointer: coarse) {
+  .range-drills kbd, .range-hint { display: none; }
+  .game .range-drills button { padding: 0 9px; }
+}
+@media (max-width: 620px) {
+  .range-hud .range-drills {
+    left: max(6px, env(safe-area-inset-left));
+    right: max(6px, env(safe-area-inset-right));
+    bottom: max(6px, env(safe-area-inset-bottom));
+  }
+  .game .range-hud .range-drills button {
+    padding: 0 3px;
+    font-size: 11px;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .in-game:has(.poligon) #room-status { display: none; }
+  .poligon #fps { top: 98px; padding: 5px 8px; font-size: 10px; }
+  .range-drill-info { top: 51px; }
+}
+@media (max-height: 480px) {
+  .range-hint { display: none; }
+  .range-message { padding: 9px 15px; gap: 4px; }
+  .range-message b { font-size: 24px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .game .range-drills button { transition: none; }
 }

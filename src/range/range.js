@@ -4,7 +4,9 @@ import { lockPointer } from '../game/pause.js';
 import { showRoster, suitColor } from '../game/roster.js';
 import { buildHall, surface } from './hall.js';
 import { equipment } from './equipment.js';
-import { rangeMatch, eye, height, magazine } from './match.js';
+import { rangeMatch, eye, height, lanes, magazine } from './match.js';
+import { laneAt, playable, slide, turn, waveAt } from './drills.js';
+import { rangeControls } from './controls.js';
 import './range.css';
 
 const clamp = T.MathUtils.clamp;
@@ -114,7 +116,7 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
   const now = () => performance.now() / 1000;
   const keys = new Set(), peers = new Map();
   let x = 0, y = 0, zoom = 0, ammo = magazine, lastShot = -5, reloadAt = 0, hitAt = -5;
-  let trigger = false, focus = false, drag, triedLock = false;
+  let trigger = false, focus = false, drag, triedLock = false, paperWave = -1;
   game.classList.add('poligon');
   canvas.setAttribute('aria-label', 'Poligon shooting range. Aim with mouse or arrows, fire with click or Enter.');
   q('#world-name').textContent = 'Poligon';
@@ -128,6 +130,7 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
       <dt>Zoom</dt><dd>Hold Shift or right click</dd>
       <dt>Shoot</dt><dd>Click or Enter</dd>
       <dt>Reload</dt><dd>R</dd>
+      <dt>Drill</dt><dd>1–4 (owner)</dd>
       <dt>Pause</dt><dd>Esc</dd>
       <dt>Toggle FPS</dt><dd>P</dd>
     </dl>
@@ -136,13 +139,14 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
       <dt>Zoom</dt><dd>Hold Aim</dd>
       <dt>Shoot</dt><dd>Tap Fire</dd>
     </dl>
-    <p>Each ring is worth one more point toward the centre. A bullseye earns 10.</p>`;
+    <p>Each ring adds one point toward the centre. A bullseye earns 10.
+    Follow the lane number for pop-ups. Time trial lasts 30 seconds.${app ? ' The room clock keeps running while paused.' : ''}</p>`;
   const hud = document.createElement('div');
   hud.className = 'range-hud';
   hud.innerHTML = `
     <div class="range-board"><span>Score <b>0</b></span><span>Shots <b>0</b></span><span>Ammo <b>12</b></span></div>
     <i class="range-sight"></i><strong class="range-feedback"></strong>
-    <p class="range-hint">Click to fire　 /　 Hold Shift to aim　 /　 R to reload</p>
+    <p class="range-hint"></p>
     <div class="range-touch">
       <button id="range-aim">Aim</button><button id="range-load">Reload</button><button id="range-fire">Fire</button>
     </div>`;
@@ -163,9 +167,9 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
       app.members.forEach(({ id, role }, i) => {
         const row = crew.children[i];
         if (!row) return;
-        const [score] = match.records.get(id) ?? [0];
+        const [score, attempts] = match.records.get(id) ?? [0, 0];
         row.lastElementChild.textContent = (id === match.me ? 'You · ' : '') +
-          (role === 'OWNER' ? 'Owner' : 'Guest') + ' · ' + score;
+          (role === 'OWNER' ? 'Owner' : 'Guest') + ' · ' + score + ' pts / ' + attempts;
       });
     }
   }
@@ -176,7 +180,7 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
   }
   const match = rangeMatch(app, {
     status() {
-      restart.disabled = !match.host();
+      controls.update();
       if (app) {
         status.hidden = false;
         status.textContent = match.ready ? 'Poligon · ' + app.members.length + ' in app' : 'Waiting for range owner…';
@@ -201,8 +205,9 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
       feedback.textContent = '';
       hint.hidden = false;
     },
-    impact(id, hit, restored) {
-      if (hit.lane >= 0) {
+    impact(id, hit, restored, wave) {
+      if (hit.lane >= 0 && wave === waveAt(match.mode, match.elapsed())) {
+        changePaper(wave);
         holes.add(hit);
         if (!restored) lastHit[hit.lane] = now();
       }
@@ -214,6 +219,7 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
         if (pts === 10 && running()) sound('bull');
       } else if (running()) sound('remote');
       board();
+      if (!match.live) controls.update();
     },
     point(id, ray) {
       if (!peers.has(id)) {
@@ -228,6 +234,13 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
       peer.until = now() + 1;
     },
   });
+  function changePaper(wave) {
+    if (wave === paperWave) return;
+    paperWave = wave;
+    holes.clear();
+    lastHit.fill(-10);
+  }
+  const controls = rangeControls(game, hud, match, pause);
   match.start();
   restart.onclick = () => {
     match.restart();
@@ -235,13 +248,13 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
   };
 
   function reload() {
-    if (reloadAt || ammo === magazine || !running()) return;
+    if (reloadAt || ammo === magazine || !running() || !match.live) return;
     reloadAt = now();
     sound('load');
   }
   function fire() {
     const t = now();
-    if (!running() || !match.ready || reloadAt || !ammo || t - lastShot < 0.19) return;
+    if (!running() || !match.live || reloadAt || !ammo || t - lastShot < 0.19) return;
     lastShot = t;
     ammo--;
     hint.hidden = true;
@@ -303,7 +316,7 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
   addEventListener('pointercancel', release);
   addEventListener('blur', release);
   document.addEventListener('visibilitychange', release);
-  for (const button of hud.querySelectorAll('button')) {
+  for (const button of hud.querySelectorAll('.range-touch button')) {
     button.onpointerdown = e => {
       if (!running()) return;
       e.preventDefault();
@@ -323,6 +336,8 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
   }
   addEventListener('keydown', e => {
     if (!running() || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (e.target.closest?.('button') && (e.code === 'Enter' || e.code === 'Space')) return;
+    controls.shortcut(e.code);
     keys.add(e.code);
     if (e.code === 'KeyR') reload();
     if (e.code === 'Enter') fire();
@@ -345,8 +360,9 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
     pause.recover(true);
   });
   canvas.addEventListener('webglcontextrestored', () => pause.recover(false));
-  pause.listen(() => {
+  pause.listen(state => {
     release();
+    match.pause(state === 'paused');
     board();
     meter.restart();
     resize(meter.current);
@@ -355,6 +371,10 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
   const down = (a, b) => Number(keys.has(a) || keys.has(b));
   let previous;
   function render(t, dt) {
+    const mode = match.mode, time = match.elapsed();
+    const wave = waveAt(mode, time);
+    const live = match.ready && playable(mode, time);
+    changePaper(wave);
     if (reloadAt && t - reloadAt >= loadTime) {
       reloadAt = 0;
       ammo = magazine;
@@ -367,12 +387,17 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
     const speed = dt * (0.62 - zoom * 0.45);
     move(speed * (down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft')),
       speed * (down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown')));
+    controls.tick(time, x);
     if (trigger || keys.has('Enter')) fire();
     if (running() && app) match.aim(t * 1000, [x, y]);
     camera.lookAt(x, eye + y, -1);
     camera.fov = 54 - zoom * 26;
     camera.updateProjectionMatrix();
     targets.forEach((target, i) => {
+      target.visible = live && (wave < 0 || i === laneAt(wave));
+      if (!target.visible) return;
+      target.position.x = lanes[i][0] + (mode === 'moving' ? slide(i, time) : 0);
+      target.rotation.y = wave < 0 ? 0 : turn(mode, time);
       const age = t - lastHit[i];
       target.rotation.x = age < 1 ? Math.sin(age * 23) * Math.exp(-age * 6) * 0.1 : 0;
     });

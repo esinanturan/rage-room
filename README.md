@@ -85,6 +85,17 @@ In the lobby, select **Poligon · Shooting range** and press **Play**. In Free4T
 
 Aim with the mouse or arrow keys, hold Shift or the right mouse button to zoom, click or press Enter to shoot, and press R to reload. On touchscreens drag to aim and use the on-screen buttons. Five paper targets score up to ten points per shot. Pause to compare scores. The owner can reset scores and replace the targets. The range generates its own textures and geometry locally.
 
+Choose a drill from the in-game buttons, press **1–4**, or press **Esc** for clickable controls while the mouse is captured. Changing drills resets all scores.
+
+| Key | Drill | Rules |
+| --- | --- | --- |
+| 1 | Practice | Five fixed targets at 5, 7 and 10 metres. |
+| 2 | Moving | Track five targets sliding across their lanes. |
+| 3 | Pop-up | Follow the lane indicator. A fresh target appears every 2.5 seconds. |
+| 4 | Time trial | After a three-second countdown, score for 30 seconds. A fresh target appears every two seconds. Press 4 again after the results to replay. |
+
+In Free4Talk the room owner starts drills for everyone. The shared clock keeps running while a player is paused. Solo play freezes the clock in the pause menu.
+
 ### Developer preview
 
 On a Mac with a mounted 12 GiB RAM disk at `/Volumes/RAMDisk`, Node 24, npm and Python 3.11+, run the following from the project directory.

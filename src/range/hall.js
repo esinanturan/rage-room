@@ -245,12 +245,12 @@ export function buildHall(scene) {
     const z = -distance;
     box(x, 3.04, z, 0.48, 0.16, 0.62, black);
     box(x, 3.05, z + 0.31, 0.43, 0.051, 0.03, orange);
+    const upper = y + height / 2;
+    box(x, upper + 0.08, z, 1.15, 0.054, 0.07, beam);
+    box(x, upper + 0.077, z + 0.035, 1.08, 0.014, 0.006, zinc);
     for (const a of [-1, 1]) {
       tube(x + a * 0.17, 2.72, z, 0.022, 0.56, zinc);
-      const upper = y + height / 2;
-      tube(x + a * 0.39, (upper + 2.93) / 2, z, 0.012, 2.93 - upper, zinc);
-      box(x + a * 0.39, upper - 0.02, z + 0.01, 0.068, 0.078, 0.034, beam);
-      box(x + a * 0.39, upper + 0.028, z + 0.01, 0.073, 0.025, 0.04, orange);
+      tube(x + a * 0.39, (upper + 0.08 + 2.93) / 2, z, 0.012, 2.93 - upper - 0.08, zinc);
     }
     box(x, 2.756, z + 0.06, 1.12, 0.37, 0.1, black);
     const sign = surface(384, 112, c => {
@@ -268,8 +268,16 @@ export function buildHall(scene) {
     });
     print(scene, sign, x, 2.756, z + 0.116, 1.07, 0.324);
     const pivot = new T.Group();
-    pivot.position.set(x, y + height / 2, z);
+    pivot.position.set(x, upper, z);
     scene.add(pivot);
+    const clamps = assembly(pivot);
+    clamps.box(0, 0.04, 0, 0.05, 0.07, 0.05, zinc);
+    clamps.box(0, 0.012, 0, 0.86, 0.026, 0.024, black);
+    for (const side of [-1, 1]) {
+      clamps.box(side * 0.39, -0.02, 0.01, 0.068, 0.078, 0.034, beam);
+      clamps.box(side * 0.39, 0.028, 0.01, 0.073, 0.025, 0.04, orange);
+    }
+    clamps.finish();
     print(pivot, paper, 0, -height / 2, 0, width, height);
     return pivot;
   });
