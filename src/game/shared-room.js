@@ -21,7 +21,8 @@ export function sharedRoom(app, game) {
     previous,
     previousTool,
     previousActive,
-    previousColor;
+    previousColor,
+    previousAim;
   const hosting = () => owner != null && owner === self;
   function status() {
     const host = hosting();
@@ -79,7 +80,7 @@ export function sharedRoom(app, game) {
   }
   app.receive((from, msg) => {
     if (msg.type === 'pose' && synced && msg.round === round) {
-      if (allowed(from, 'pose', 35)) game.pose(from, msg.pose, msg.tool, msg.active, msg.color);
+      if (allowed(from, 'pose', 35)) game.pose(from, msg.pose, msg.tool, msg.active, msg.color, msg.aim);
       return;
     }
     if (hosting()) {
@@ -154,14 +155,16 @@ export function sharedRoom(app, game) {
       reset(crypto.randomUUID());
       return true;
     },
-    step(at, readPose, tool, active, color) {
+    step(at, readPose, tool, active, color, aim) {
       if (!synced || at - lastPose < 100) return;
       lastPose = at;
       if (!peers.length) return;
       const pose = readPose();
-      // Stationary players need just a heartbeat to keep their suit visible.
+      // A falling object can cross a stationary reticle. Send its world
+      // point in the existing pose packet without another scene query.
+      const sameAim = aim === previousAim || (aim && previousAim && aim.every((v, i) => v === previousAim[i]));
       if (
-        previous && at - lastSent < 1000 &&
+        previous && sameAim && at - lastSent < 1000 &&
         previousTool === tool && previousActive === active && previousColor === color &&
         pose.every((v, i) => Math.abs(v - previous[i]) < 0.001)
       ) return;
@@ -169,8 +172,9 @@ export function sharedRoom(app, game) {
       previousTool = tool;
       previousActive = active;
       previousColor = color;
+      previousAim = aim;
       lastSent = at;
-      app.send(peers, { type: 'pose', round, pose, tool, active, color }, 'UDP');
+      app.send(peers, { type: 'pose', round, pose, tool, active, color, aim }, 'UDP');
     },
     get count() {
       return count;

@@ -7,6 +7,7 @@ const WIND = 0.065,
   HIT = 0.156,
   BOUNCE = 0.222,
   END = 0.412;
+export const swingTiming = { contact: HIT, recovery: END };
 const RADIUS = 43,
   HIT_WIDTH = 0.9,
   HIT_TILT = 0.74;

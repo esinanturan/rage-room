@@ -63,7 +63,7 @@ Opening the game in its own tab starts single-player mode. Inside a Free4Talk ro
 
 Switching windows or tabs in Free4Talk releases held controls and keeps the game running. Click the game once to resume mouse-look. If the iframe blocks mouse capture, move the cursor inside the game to aim without holding a button. Rest it near an edge to keep turning, then move it inward to stop. The centre dot remains your aim point. Use Esc or the pause button to pause your own view and audio while the app continues to receive events.
 
-Each suit carries its player's selected tool, including the chosen paint colour on the spray can. Tool changes and trigger movements travel with the camera pose. The remote wrist swings hand tools and raises powered tools while the trigger is held.
+Each suit carries its player's selected tool, including the chosen paint colour on the spray can. Watch the visor, shoulders and hands to see where a player is looking and swinging. A suit-coloured dot previews the surface under their reticle within reach, updated up to ten times a second. A brief gold flash marks the contact confirmed by the owner. The game allows hits up to 2.2 metres away, so the flash can be beyond the tip of the tool.
 
 The owner can restart the apartment for everyone. Undo is disabled during shared play. The owner leaving ends the round. Guests wait for the owner to return and start again.
 

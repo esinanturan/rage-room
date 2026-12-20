@@ -1,6 +1,8 @@
 import * as T from 'three';
 import { validPose } from './shared-contacts.js';
-import { animateTool, equip } from './crew-tools.js';
+import { equip } from './crew-tools.js';
+import { makeRig, animateRig, pulseDuration } from './crew-rig.js';
+import { swingTiming } from '../render/swing.js';
 
 function suitColor(id) {
   const hue = Array.from(id).reduce((v, c) => (v * 31 + c.charCodeAt(0)) % 360, 0);
@@ -51,17 +53,21 @@ export function showRoster(app, pause, list) {
 // Work suits are visual only. Keep them out of the picker's surface list.
 export function createCrew(scene, camera) {
   const players = new Map();
+  // Use a low-poly profile for all the rounded pieces. Only the visor
+  // needs a physically based material.
   const box = new T.BoxGeometry(),
-    capsule = new T.CapsuleGeometry(0.5, 1, 4, 10);
-  const rubber = new T.Color(0x24282c);
+    capsule = new T.LatheGeometry(
+      [[0, -1], [0.37, -0.88], [0.49, -0.51], [0.5, 0.52], [0.4, 0.87], [0, 1]]
+        .map(([r, y]) => new T.Vector2(r, y)), 8,
+    );
   const visor = new T.MeshStandardMaterial({ color: 0x75cedb, metalness: 0.55, roughness: 0.18 });
-  const stripe = new T.MeshBasicMaterial({ color: 0xf1ffd2 });
-  const cloth = new T.MeshStandardMaterial();
+  const beacon = new T.MeshBasicMaterial();
+  const cloth = new T.MeshLambertMaterial();
   const batches = [
     { geometry: capsule, material: cloth },
     { geometry: box, material: cloth },
     { geometry: capsule, material: visor },
-    { geometry: box, material: stripe },
+    { geometry: new T.SphereGeometry(0.5, 8, 5), material: beacon },
   ];
   let dirty = false,
     removed = false,
@@ -72,17 +78,24 @@ export function createCrew(scene, camera) {
     mirror = new T.Frustum(),
     clip = new T.Matrix4();
   const bounds = new T.Sphere(new T.Vector3(), 1.85);
+  const markBounds = new T.Sphere(new T.Vector3(), 0.061);
   let reflected = false;
   function views(eye) {
     front.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     reflected = !!eye;
     if (eye) mirror.setFromProjectionMatrix(clip.multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse));
   }
-  function inView(root) {
+  function seen(sphere) {
+    return front.intersectsSphere(sphere) || (reflected && mirror.intersectsSphere(sphere));
+  }
+  function inView({ root, dot }) {
     if (!root.visible) return false;
     bounds.center.copy(root.position);
     bounds.center.y -= 0.64;
-    return front.intersectsSphere(bounds) || (reflected && mirror.intersectsSphere(bounds));
+    if (seen(bounds)) return true;
+    if (!dot.scale.x) return false;
+    markBounds.center.copy(dot.position).applyQuaternion(root.quaternion).add(root.position);
+    return seen(markBounds);
   }
   // The rig lives outside the scene. Until updateMatrixWorld its matrices
   // still describe the last image, including the old arm and leg positions.
@@ -93,8 +106,13 @@ export function createCrew(scene, camera) {
   function include({ root, parts }) {
     bounds.center.setFromMatrixPosition(root.matrixWorld);
     bounds.center.y -= 0.64;
-    if (!front.intersectsSphere(bounds)) return true;
+    const bodyVisible = front.intersectsSphere(bounds);
     for (const { parent, local, batch } of parts) {
+      if (batch.material === beacon) {
+        if (!parent.matrixWorld.getMaxScaleOnAxis()) continue;
+        markBounds.center.setFromMatrixPosition(parent.matrixWorld);
+        if (!front.intersectsSphere(markBounds)) continue;
+      } else if (!bodyVisible) continue;
       transform.multiplyMatrices(clip, parent.matrixWorld).multiply(local);
       const h = batch.geometry === capsule ? 1 : 0.5;
       for (let i = 0; i < 8; i++) {
@@ -120,7 +138,7 @@ export function createCrew(scene, camera) {
   }
   // Keep the articulated transforms off the scene graph. Submit all suits in
   // four draws, sharing the same matrices between the eye and the mirror.
-  const matrix = new T.Matrix4();
+  const matrix = new T.Matrix4(), suits = new T.Sphere(), marks = new T.Sphere();
   function prepare(frame) {
     if (!dirty) return false;
     let partial =
@@ -129,6 +147,8 @@ export function createCrew(scene, camera) {
       !removed &&
       transform.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).equals(clip);
     damage.makeEmpty();
+    suits.makeEmpty();
+    marks.makeEmpty();
     dirty = false;
     removed = false;
     for (const batch of batches) {
@@ -140,6 +160,7 @@ export function createCrew(scene, camera) {
         }
         const capacity = 2 ** Math.ceil(Math.log2(needed));
         const mesh = new T.InstancedMesh(batch.geometry, batch.material, capacity);
+        mesh.boundingSphere = new T.Sphere();
         batch.mesh = mesh;
         colorsChanged = true;
         mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
@@ -154,19 +175,32 @@ export function createCrew(scene, camera) {
       if (partial && moved && p.drawn) partial = include(p);
       p.drawn = root.visible;
       if (!root.visible) continue;
-      root.updateMatrixWorld();
+      if (moved) root.updateMatrixWorld();
       if (partial && moved) partial = include(p);
+      // Bound each actor once instead of rescanning every instance in
+      // each batch. The remote reticle can lie beyond the body bounds.
+      bounds.center.copy(root.position);
+      bounds.center.y -= 0.64;
+      suits.union(bounds);
+      if (p.dot.scale.x) {
+        markBounds.center.setFromMatrixPosition(p.dot.matrixWorld);
+        marks.union(markBounds);
+      }
       for (const { parent, local, color, batch } of parts) {
         const mesh = batch.mesh;
+        if (!moved && !colorsChanged) {
+          mesh.count++;
+          continue;
+        }
         if (colorsChanged && color) mesh.setColorAt(mesh.count, color);
         mesh.setMatrixAt(mesh.count++, matrix.multiplyMatrices(parent.matrixWorld, local));
       }
     }
     for (const { mesh } of batches) {
       if (!mesh) continue;
-      mesh.visible = mesh.count > 0;
-      if (!mesh.visible) continue;
-      mesh.computeBoundingSphere();
+      mesh.boundingSphere.copy(mesh.material === beacon ? marks : suits);
+      mesh.visible = !mesh.boundingSphere.isEmpty();
+      if (!mesh.count) continue;
       mesh.instanceMatrix.needsUpdate = true;
       if (colorsChanged && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
@@ -177,50 +211,53 @@ export function createCrew(scene, camera) {
     rotation = new T.Quaternion();
   function make(id, pos) {
     const suit = new T.Color(suitColor(id));
-    const root = new T.Group(),
-      head = new T.Group(),
-      parts = [],
-      legs = [],
-      arms = [];
+    const root = new T.Group(), parts = [];
     root.visible = false;
-    root.add(head);
     root.position.copy(pos);
     function part(parent, material, x, y, z, w, h, d, rounded = false, tilt = 0) {
-      const batch = batches[material === visor ? 2 : material === stripe ? 3 : rounded ? 0 : 1];
+      const batch = batches[material === visor ? 2 : rounded ? 0 : 1];
       const local = new T.Matrix4().makeScale(w, rounded ? h / 2 : h, d).setPosition(x, y, z);
       if (tilt) local.makeRotationX(tilt).scale(new T.Vector3(w, h, d)).setPosition(x, y, z);
       parts.push({ parent, local, color: material.isColor ? material : null, batch });
     }
-    part(root, suit, 0, -0.44, 0, 0.4, 0.72, 0.26, true);
-    part(root, rubber, 0, -0.61, 0, 0.37, 0.08, 0.25);
-    part(root, stripe, 0, -0.32, 0, 0.4, 0.04, 0.26);
-    part(head, rubber, 0, -0.02, 0, 0.27, 0.34, 0.28, true);
-    part(head, suit, 0, 0.09, 0, 0.31, 0.16, 0.32, true);
-    part(head, suit, 0, 0.055, -0.1, 0.31, 0.025, 0.22);
-    part(head, visor, 0, -0.015, -0.113, 0.24, 0.1, 0.075, true);
-    for (const side of [-1, 1]) {
-      const arm = new T.Group(),
-        leg = new T.Group();
-      arm.position.set(0.237 * side, -0.23, 0);
-      leg.position.set(0.101 * side, -0.69, 0);
-      root.add(arm, leg);
-      arms.push(arm);
-      legs.push(leg);
-      part(arm, suit, 0, -0.23, 0, 0.137, 0.61, 0.15, true);
-      part(arm, rubber, 0, -0.55, 0, 0.128, 0.19, 0.145, true);
-      part(leg, rubber, 0, -0.34, 0, 0.18, 0.82, 0.195, true);
-      part(leg, stripe, 0, -0.56, 0, 0.156, 0.034, 0.17);
-      part(leg, rubber, 0, -0.75, -0.034, 0.175, 0.14, 0.26);
+    function marker(parent, color, w, h, d) {
+      parts.push({ parent, local: new T.Matrix4().makeScale(w, h, d), color, batch: batches[3] });
     }
-    const wrist = new T.Group();
-    wrist.position.set(0, -0.55, 0);
-    arms[1].add(wrist);
+    const rig = makeRig(root, suit, part, visor, marker);
     for (const batch of batches) batch.perSuit ??= parts.filter((part) => part.batch === batch).length;
     return {
-      root, head, legs, arms, parts, pos, wrist, part, bodyCount: parts.length,
+      ...rig, root, parts, pos, part, bodyCount: parts.length,
       yaw: 0, pitch: 0, phase: 0, swing: 0, stride: 0, power: 0, active: false,
     };
   }
+  function reachable(point, pose) {
+    return Array.isArray(point) && point.length === 3 &&
+      point.every(Number.isFinite) &&
+      Math.hypot(point[0] - pose[0], point[1] - pose[1], point[2] - pose[2]) <= 2.201;
+  }
+  function pose(id, coords, tool, active, color, aim) {
+    if (!validPose(coords)) return;
+    let player = players.get(id);
+    if (!player) {
+      player = make(id, new T.Vector3().fromArray(coords));
+      players.set(id, player);
+    }
+    angles.setFromQuaternion(rotation.fromArray(coords, 3).normalize());
+    player.pos.fromArray(coords);
+    player.yaw = angles.y;
+    player.pitch = angles.x;
+    player.seen = performance.now();
+    const visible = reachable(aim, coords);
+    if (visible !== player.hasAim || (visible && !player.aim.equals(delta.fromArray(aim)))) {
+      player.hasAim = visible;
+      if (visible) player.aim.fromArray(aim);
+      player.aimChanged = true;
+    }
+    equip(player, tool, color);
+    if (active === true && !player.active && !player.motor && !player.pulse) player.swing = swingTiming.recovery;
+    player.active = active === true;
+  }
+  const delta = new T.Vector3(), up = new T.Vector3(0, 1, 0);
   function remove(id) {
     players.delete(id);
     dirty = colorsChanged = removed = true;
@@ -231,28 +268,16 @@ export function createCrew(scene, camera) {
     members(ids) {
       for (const id of players.keys()) if (!ids.includes(id)) remove(id);
     },
-    pose(id, pose, tool, active, color) {
-      if (!validPose(pose)) return;
-      let player = players.get(id);
-      if (!player) {
-        player = make(id, new T.Vector3().fromArray(pose));
-        players.set(id, player);
-      }
-      angles.setFromQuaternion(rotation.fromArray(pose, 3));
-      player.pos.fromArray(pose);
-      player.yaw = angles.y;
-      player.pitch = angles.x;
-      player.seen = performance.now();
-      equip(player, tool, color);
-      if (active === true && !player.active && !player.motor) player.swing = 1;
-      player.active = active === true;
-    },
-    hit(id, tool, color) {
+    pose,
+    hit(id, { tool, color, point, pose: coords }) {
+      if (tool === 'door' || !validPose(coords) || !reachable(point, coords)) return;
+      if (!players.has(id)) pose(id, coords, tool, false, color);
       const player = players.get(id);
-      if (!player || tool === 'door') return;
       equip(player, tool, color);
+      player.impact.fromArray(point);
+      player.pulse = pulseDuration;
       if (player.motor) player.power = 1;
-      else if (!player.swing) player.swing = 1;
+      else player.swing = swingTiming.recovery - swingTiming.contact;
     },
     step(dt) {
       let changed = false;
@@ -260,11 +285,11 @@ export function createCrew(scene, camera) {
         now = performance.now();
       for (const [id, p] of players) {
         if (now - p.seen > 4000) {
-          changed ||= inView(p.root);
+          changed ||= inView(p);
           remove(id);
           continue;
         }
-        const { root, head, pos, legs, arms } = p;
+        const { root, pos } = p;
         if (p.equipped) {
           // The previous silhouette has a different set of pieces. Invalidate
           // the crop and re-pack colours for players following this one.
@@ -280,7 +305,9 @@ export function createCrew(scene, camera) {
           visible === root.visible &&
           distance < 0.001 &&
           Math.abs(yaw) < 0.002 &&
-          Math.abs(head.rotation.x - p.pitch) < 0.002 &&
+          Math.abs(p.elevation - p.pitch) < 0.002 &&
+          !p.aimChanged &&
+          !p.pulse &&
           !p.equipped &&
           !(p.motor && p.active) &&
           !p.power &&
@@ -289,23 +316,28 @@ export function createCrew(scene, camera) {
         )
           continue;
         dirty = p.changed = true;
-        p.equipped = false;
-        changed ||= inView(root);
+        p.equipped = p.aimChanged = false;
+        changed ||= inView(p);
         if (root.visible !== visible) colorsChanged = true;
         root.visible = visible;
+        delta.subVectors(pos, root.position);
         root.position.lerp(pos, k);
-        changed ||= inView(root);
         root.rotation.y += k * yaw;
-        head.rotation.x += k * (p.pitch - head.rotation.x);
-        p.phase += distance * k * 4.3;
-        p.stride += k * (Math.min(0.48, distance * 3) - p.stride);
-        p.swing = Math.max(0, p.swing - dt * 2);
-        p.power = p.motor && p.active ? Math.min(1, p.power + dt * 6) : Math.max(0, p.power - dt * 4);
-        for (let i = 0; i < 2; i++) {
-          legs[i].rotation.x = Math.sin(p.phase) * p.stride * (i ? 1 : -1);
-          arms[i].rotation.x = 0.16 - legs[i].rotation.x + (i ? 1.6 * p.swing : 0);
+        p.elevation += k * (p.pitch - p.elevation);
+        // Phase follows horizontal distance, so jumps do not pedal the legs.
+        delta.y = 0;
+        const walked = k * delta.length();
+        if (walked > 0.0001) {
+          delta.normalize().applyAxisAngle(up, -root.rotation.y);
+          p.travel.lerp(delta, k);
+          p.phase += walked * 4.3;
         }
-        if (p.tool) animateTool(p, now);
+        p.stride += k * (Math.min(1, walked / Math.max(0.001, dt * 1.6)) - p.stride);
+        p.swing = Math.max(0, p.swing - dt);
+        p.power = p.motor && p.active ? Math.min(1, p.power + dt * 6) : Math.max(0, p.power - dt * 4);
+        p.pulse = Math.max(0, p.pulse - dt);
+        if (visible) animateRig(p, now);
+        changed ||= inView(p);
       }
       return changed;
     },

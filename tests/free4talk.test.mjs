@@ -161,6 +161,26 @@ test('tool changes and trigger edges travel with poses even when the camera stay
   ]);
 });
 
+test('a moving surface updates and clears the aim in existing rate-limited pose packets', () => {
+  const a = frame(), world = game();
+  a.ready(owner);
+  let received;
+  world.pose = (...args) => { received = args; };
+  const host = sharedRoom(a.app, world);
+  const read = () => [0, 1, 0, 0, 0, 0, 1];
+  const before = a.sent.length;
+  host.step(100, read, 'axe', false, 0, [0, 1, -1]);
+  host.step(150, read, 'axe', false, 0, [0, 1, -1.1]);
+  host.step(200, read, 'axe', false, 0, [0, 1, -1]);
+  host.step(300, read, 'axe', false, 0, [0, 1, -1.2]);
+  host.step(400, read, 'axe', false, 0);
+  const messages = a.sent.slice(before).map(([msg]) => msg);
+  assert.ok(messages.every((m) => m.protocol === 'UDP' && m.data.type === 'pose'));
+  assert.deepEqual(messages.map((m) => m.data.aim), [[0, 1, -1], [0, 1, -1.2], undefined]);
+  a.receive('MESSAGE', messages[0].data, guest.id);
+  assert.deepEqual(received, [guest.id, read(), 'axe', false, 0, [0, 1, -1]]);
+});
+
 test('a guest recovers a missing action only from the current owner', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const b = frame();

@@ -131,6 +131,12 @@ export async function play(data, { qa, audio, pause, app }) {
   const crew = app && createCrew(scene, camera);
   let shared, pass = 0;
   const readPose = () => cameraPose(camera);
+  let aimPoint;
+  function trackAim(hit) {
+    if (!app) return;
+    const point = hit?.point;
+    aimPoint = point && point.toArray().map((v) => Math.round(v * 1000) / 1000);
+  }
   function submit(action, localHit) {
     shared.submit({
       pose: readPose(),
@@ -267,6 +273,7 @@ export async function play(data, { qa, audio, pause, app }) {
   // Restart is always possible: it also brings a player who only walked back to the start.
   el('#clear').disabled = false;
   function resetRoom() {
+    aimPoint = undefined;
     history.clear();
     hits.length = pushes = 0;
     restore(empty);
@@ -423,6 +430,7 @@ export async function play(data, { qa, audio, pause, app }) {
     const painting = tool === 'spray';
     if (painting ? held.elapsed < (app ? 0.1 : 1 / 60) : held.elapsed < 0) return;
     const hit = picker.at(0.5, 0.5, mode);
+    trackAim(hit);
     const exposure = held.elapsed;
     held.elapsed = painting ? 0 : Math.min(0, held.elapsed - (tool === 'saw' ? 0.09 : 0.165));
     if (!hit || hit.far) {
@@ -789,7 +797,6 @@ export async function play(data, { qa, audio, pause, app }) {
       return;
     }
     input.step(dt);
-    shared?.step(at, readPose, tool, !!(current || held), tool === 'spray' ? can.selected.color : undefined);
     // Avatars can change the picture but never the reticle's pick target.
     const crewMoved = crew?.step(dt);
     poseTime += dt;
@@ -838,8 +845,10 @@ export async function play(data, { qa, audio, pause, app }) {
       const contactNow = current && !current.landed && age >= swing.contact;
       if (contactNow) {
         current.landed = true;
-        if (app) submit(tool);
-        else strike(picker.at(current.u, current.v, mode));
+        if (app) {
+          aimPoint = undefined;
+          submit(tool);
+        } else strike(picker.at(current.u, current.v, mode));
       }
       if (current && age >= swing.recovery) {
         current = null;
@@ -886,9 +895,12 @@ export async function play(data, { qa, audio, pause, app }) {
       reticlePending = false;
       nextReticle = at + (equipment ? 60 : 0);
       const target = picker.at(0.5, 0.5, mode, true);
+      trackAim(target);
       if (target?.piece != null) data.room.studio?.warmCuts?.(target.piece);
       stage.classList.toggle('aiming', !!target?.id);
     }
+    shared?.step(at, readPose, tool, !!(current || held), tool === 'spray' ? can.selected.color : undefined,
+      drapes?.held ? undefined : aimPoint);
     wake();
   }
   // Paused means no frame at all: no physics step, swing, debris or footstep. On resume, the swing in
@@ -1022,7 +1034,7 @@ export async function play(data, { qa, audio, pause, app }) {
       resolve: contacts.resolve,
       apply(entry, ordinal, replay) {
         contacts.apply(entry, ordinal, replay);
-        if (!replay) crew.hit(entry.id, entry.action.tool, entry.action.color);
+        if (!replay && entry.id !== app.me.id) crew.hit(entry.id, entry.action);
       },
       reset() {
         contacts.clear();
