@@ -79,6 +79,32 @@ function instances(scene, source) {
   return scene.children.find((m) => m.isInstancedMesh && m.geometry === source.mesh.geometry);
 }
 
+test('static contact shadows survive debris updates and undo without repeated uploads', async (t) => {
+  const { add, scene, start } = room();
+  const board = add(1, 'board', 'wood', 1, 0.05, 0, 0.3, 0.1, 0.2);
+  board.foot = { size: board.size, angle: 0, level: 0 };
+  const { structure, chips } = await start(t);
+  const shadows = scene.children.find((m) => m.isInstancedMesh && m.geometry.attributes.fade);
+  structure.draw();
+  const saved = structure.snapshot(),
+    matrices = shadows.instanceMatrix,
+    fixed = matrices.array.slice(0, 16),
+    version = matrices.version;
+  assert.equal(shadows.count, 1);
+  structure.draw();
+  assert.equal(matrices.version, version);
+  matrices.clearUpdateRanges(); // Three has uploaded the fixed contact.
+  chips.emit({ point: new T.Vector3(0, 0.03, 0), kind: 'wood', scatter: 3, nx: 0, nz: 1, seed: 7 }, 0);
+  structure.draw();
+  assert.ok(shadows.count > 1);
+  assert.equal(matrices.updateRanges[0].start, 16);
+  assert.deepEqual(matrices.array.slice(0, 16), fixed);
+  structure.restore(saved);
+  assert.equal(shadows.count, 1);
+  assert.equal(matrices.updateRanges[0].start, 0);
+  assert.deepEqual(matrices.array.slice(0, 16), fixed);
+});
+
 test('the deck unfolds into authored playing cards, not a second deck, and rewinds mid-fan', async (t) => {
   const { add, start, scene } = room();
   const deck = add(5, 'cardStock', 'paper', 0, 0.72, 0.12, 0.093, 0.012, 0.071);
@@ -89,7 +115,12 @@ test('the deck unfolds into authored playing cards, not a second deck, and rewin
   const cards = instances(scene, card);
   assert.ok(deck.loose && !deck.mesh.visible && !chips.world.getRigidBody(deck.handle).isEnabled());
   assert.ok(!card.loose && cards.count > 0 && cards.count < chips.size);
+  const version = cards.instanceColor.version;
+  structure.draw();
+  assert.equal(cards.instanceColor.version, version);
   advance(4);
+  assert.ok(cards.instanceColor.version > version);
+  assert.equal(cards.instanceMatrix.updateRanges[0].count, cards.count * 16);
   const partial = structure.snapshot(),
     count = cards.count;
   assert.ok(count > 1 && count < chips.size);

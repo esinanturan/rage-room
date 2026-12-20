@@ -119,9 +119,16 @@ export async function play(data, { qa, audio, pause, app }) {
   const sight = equipment ? apartmentSight(room.parts, data.room.studio.model, room.scenery) : null;
   const crew = app && createCrew(scene, camera);
   let shared, pass = 0;
-  function submit(action) {
-    shared.submit({ pose: cameraPose(camera), tool: action, pass, variant: current?.variant ?? 0,
-      color: can.selected.color, cap: can.selected.cap });
+  const readPose = () => cameraPose(camera);
+  function submit(action, localHit) {
+    shared.submit({
+      pose: readPose(),
+      tool: action,
+      pass,
+      variant: current?.variant ?? 0,
+      color: can.selected.color,
+      cap: can.selected.cap,
+    }, localHit);
   }
   let tool = 'axe',
     held = null,
@@ -424,7 +431,7 @@ export async function play(data, { qa, audio, pause, app }) {
         .transformDirection(camera.matrixWorldInverse);
       if (hand.z < 0) hand.negate();
       swing.contactLoad(range, false, hand);
-      if (app) return submit(tool);
+      if (app) return submit(tool, hit);
       const sample = spraySample(hit, range, prev, exposure, can.selected);
       held.sample = sample;
       if (!sample) return;
@@ -449,7 +456,7 @@ export async function play(data, { qa, audio, pause, app }) {
     }
     audio.motor(tool, true);
     advanceContact(held, hit, tool);
-    if (app) submit(tool);
+    if (app) submit(tool, hit);
     else strike(hit);
     if (!held) return; // Moving out of a newly exposed obstacle can release the trigger.
     // A completed slit frees the bar even when no rigid piece fell away.
@@ -693,6 +700,7 @@ export async function play(data, { qa, audio, pause, app }) {
     swing.pose(age, 0.49 + 0.51 * room.power.value, input.gait, camera, poseTime, reduced.matches);
   function renderRoom(mist) {
     const lit = room.shell.visible;
+    crew?.prepare();
     if (lit) {
       // A restored rug has new geometry. Resolve its bounds before lighting,
       // without rebuilding the coarse light field for every moving thread.
@@ -700,7 +708,8 @@ export async function play(data, { qa, audio, pause, app }) {
       if (room.textiles?.tick(clock)) renderer.shadowMap.needsUpdate = true;
       if (relight) data.room.studio?.updateLight?.(room.selected);
       sight?.prepare(camera);
-      data.room.studio?.reflect?.(renderer, scene, camera, room.parts, sight);
+      const mirror = data.room.studio?.reflect?.(renderer, scene, camera, room.parts, sight);
+      crew?.views(mirror);
       renderer.setRenderTarget(contact.frame);
     }
     // Keep the vapour in the depth-tested room pass, out of the mirror,
@@ -738,17 +747,16 @@ export async function play(data, { qa, audio, pause, app }) {
       return;
     }
     input.step(dt);
-    if (shared) {
-      shared.step(at, () => cameraPose(camera));
-      if (crew.step(dt)) dirty = true;
-    }
+    shared?.step(at, readPose);
+    // Avatars can change the picture but never the reticle's pick target.
+    const crewMoved = crew?.step(dt);
     poseTime += dt;
     if (tool === 'spray') can.step(poseTime, dt, !!held);
     let age = current ? Math.max(0, (at - current.at) * 0.001) : Infinity;
     if (current || held) dirty = true;
     const simulating = clock - mostRecent < 6 || structure.awake;
     const fabric = drapes?.awake;
-    if (dirty || simulating || fabric || poseTime < sprayUntil) {
+    if (dirty || crewMoved || simulating || fabric || poseTime < sprayUntil) {
       const before = structure.count;
       carry += dt;
       // Looking around a settled apartment doesn't move thousands of fixed

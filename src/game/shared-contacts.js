@@ -12,8 +12,8 @@ function vector(a, size) {
   for (const n of a) if (!Number.isFinite(n) || Math.abs(n) > 64) return false;
   return true;
 }
-export const validPose = (a) => vector(a, 7) && Math.abs(Math.hypot(...a.slice(3)) - 1) < 0.001;
-export const cameraPose = (camera) => [...camera.position.toArray(), ...camera.quaternion.toArray()];
+export const validPose = (a) => vector(a, 7) && Math.abs(Math.hypot(a[3], a[4], a[5], a[6]) - 1) < 0.001;
+export const cameraPose = (camera) => camera.quaternion.toArray(camera.position.toArray(), 3);
 
 function validInput(a) {
   return (
@@ -37,18 +37,18 @@ export function sharedContacts(room, camera, regions, { strike, paint, door }) {
     eye.quaternion.fromArray(pose, 3).normalize();
     eye.updateMatrixWorld();
   }
-  function resolve(input) {
+  function resolve(input, localHit) {
     if (!validInput(input)) return;
     const { pose, tool, variant, pass, color, cap } = input;
     const [x, y, z] = pose,
       [left, right, back, front, top] = room.box;
     if (x < left || x > right || z < back || z > front || y < -5 || y > top) return;
-    aim(pose);
+    if (!localHit || tool === 'door') aim(pose);
     if (tool === 'door') {
       if (room.landing?.canUse(eye)) return { tool, open: room.landing.nextOpen() };
       return;
     }
-    const h = picker.at(0.5, 0.5, 'walk');
+    const h = localHit ?? picker.at(0.5, 0.5, 'walk');
     if (!h?.localPoint || !h.localNormal) return;
     return {
       pose: [...pose],

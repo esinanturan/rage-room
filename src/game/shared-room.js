@@ -11,6 +11,7 @@ export function sharedRoom(app, game) {
     limits = new Map();
   let owner,
     self,
+    peers = [],
     round,
     count = 0,
     synced = false,
@@ -19,7 +20,6 @@ export function sharedRoom(app, game) {
     lastSent = 0,
     previous;
   const hosting = () => owner != null && owner === self;
-  const peers = () => app.members.map((p) => p.id).filter((id) => id !== self);
   function status() {
     const host = hosting();
     let label = host ? 'Owner' : 'Guest';
@@ -48,7 +48,7 @@ export function sharedRoom(app, game) {
     limits.clear();
     synced = hosting();
     status();
-    if (synced) send(peers(), 'round');
+    if (synced) send(peers, 'round');
     else pull();
   }
   function allowed(id, channel, interval) {
@@ -59,9 +59,9 @@ export function sharedRoom(app, game) {
     times[channel] = now;
     return true;
   }
-  function commit(id, input) {
+  function commit(id, input, localHit) {
     if (count >= capacity) return;
-    const action = game.resolve(input);
+    const action = game.resolve(input, localHit);
     if (!action) return;
     const entry = { id, action };
     game.apply(entry, count, false);
@@ -127,21 +127,23 @@ export function sharedRoom(app, game) {
     }
   });
   app.watch(() => {
-    const next = app.me.role === 'OWNER' ? app.me.id : app.members.find((p) => p.role === 'OWNER')?.id;
+    const members = app.members;
+    const next = app.me.role === 'OWNER' ? app.me.id : members.find((p) => p.role === 'OWNER')?.id;
+    peers = members.map((p) => p.id).filter((id) => id !== app.me.id);
     if (next !== owner || self !== app.me.id) {
       self = app.me.id;
       owner = next;
       reset(hosting() ? crypto.randomUUID() : null);
     }
-    const ids = peers();
-    for (const set of [live, limits]) for (const id of set.keys()) if (!ids.includes(id)) set.delete(id);
-    game.members(ids);
+    for (const set of [live, limits]) for (const id of set.keys()) if (!peers.includes(id)) set.delete(id);
+    game.members(peers);
     status();
   });
   return {
-    submit(input) {
+    submit(input, localHit) {
       if (!synced || count >= capacity) return;
-      if (hosting()) commit(self, input);
+      // Only the owner's own continuous tools have already picked the authoritative scene.
+      if (hosting()) commit(self, input, localHit);
       else send([owner], 'input', { input });
     },
     restart() {
@@ -152,14 +154,13 @@ export function sharedRoom(app, game) {
     step(at, readPose) {
       if (!synced || at - lastPose < 100) return;
       lastPose = at;
-      const ids = peers();
-      if (!ids.length) return;
+      if (!peers.length) return;
       const pose = readPose();
       // Stationary players need just a heartbeat to keep their suit visible.
       if (previous && at - lastSent < 1000 && pose.every((v, i) => Math.abs(v - previous[i]) < 0.001)) return;
       previous = pose;
       lastSent = at;
-      app.send(ids, { type: 'pose', round, pose }, 'UDP');
+      app.send(peers, { type: 'pose', round, pose }, 'UDP');
     },
     get count() {
       return count;

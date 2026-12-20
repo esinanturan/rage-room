@@ -231,13 +231,24 @@ function shadowPool(scene, count, direction = new T.Vector2(0.15, -0.11)) {
     nearPlane('x', right - 0.003, -1, center.z, center.y, size.z, size.y, right - box.max.x, 0.54 * weight);
   }
   return {
-    begin() {
-      mesh.count = 0;
+    begin(start) {
+      mesh.count = start;
+    },
+    get count() {
+      return mesh.count;
     },
     add,
     enclosure,
-    end() {
-      if (mesh.count) mesh.instanceMatrix.needsUpdate = fade.needsUpdate = true;
+    end(start) {
+      if (mesh.count <= start) return;
+      // A restore and a draw can precede the same GPU upload. Include any
+      // earlier edits that Three hasn't consumed yet.
+      for (const attr of [mesh.instanceMatrix, fade]) {
+        const first = Math.min(start * attr.itemSize, attr.updateRanges[0]?.start ?? Infinity);
+        attr.clearUpdateRanges();
+        attr.addUpdateRange(first, mesh.count * attr.itemSize - first);
+        attr.needsUpdate = true;
+      }
     },
   };
 }
@@ -312,6 +323,10 @@ export function createStructure(scene, room, chips, audio, camera) {
     parts.length + chips.maxBodies + maxExtra + paneBudget + 4 * byId.size,
     room.shadowDirection,
   );
+  // Fixed furniture occupies a stable prefix. Loose debris and falling
+  // assemblies write the tail without rebuilding every contact in the flat.
+  let fixedShadows = -1,
+    shellVisible;
   const footprints = parts.filter((p) => p?.foot);
   for (const { foot } of footprints)
     foot.rotation = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), foot.angle);
@@ -1265,6 +1280,7 @@ export function createStructure(scene, room, chips, audio, camera) {
     room.refresh();
   }
   function strike(hit) {
+    fixedShadows = -1;
     const target = parts[hit.piece],
       rng = createRng(hit.seed + 517);
     // A cut half has a thin, individually paintable pulp skin. Carry the
@@ -1765,6 +1781,7 @@ export function createStructure(scene, room, chips, audio, camera) {
       moving = mechanisms.step(player),
       sliding = motion.advance(player);
     const shed = waves.step();
+    if (door || moving || sliding || shed) fixedShadows = -1;
     if (shed) room.refresh();
     const watch = (fragile.length || clinks.listening) && (motion.free || active.length);
     if (watch) {
@@ -1792,15 +1809,11 @@ export function createStructure(scene, room, chips, audio, camera) {
     }
     return moving || sliding || falling || broken || movingShadow || !!door || !!shed;
   }
-  function draw(now = 0) {
-    shadows.begin();
-    chips.draw(now, shadows);
-    motion.draw(shadows);
-    liquids?.draw();
-    if (room.shell?.visible)
+  function drawFixedShadows() {
+    if (shellVisible)
       for (const batch of byId.values())
         if (batch[0].profile !== 'architecture') shadows.enclosure(batch, room.box);
-    if (room.shell?.visible)
+    if (shellVisible)
       for (const { p, size, offset, level, bearing } of soles) {
         if (p.loose || p.free || bearing?.loose) continue;
         if (level) shadows.add(p.center, upright, size, false, level);
@@ -1812,6 +1825,21 @@ export function createStructure(scene, room, chips, audio, camera) {
       }
     for (const p of footprints)
       if (!p.loose && !p.free) shadows.add(p.center, p.foot.rotation, p.foot.size, false, p.foot.level);
+  }
+  function draw(now = 0) {
+    if (shellVisible !== room.shell?.visible) {
+      shellVisible = room.shell?.visible;
+      fixedShadows = -1;
+    }
+    const start = Math.max(0, fixedShadows);
+    shadows.begin(start);
+    if (fixedShadows < 0) {
+      drawFixedShadows();
+      fixedShadows = shadows.count;
+    }
+    chips.draw(now, shadows);
+    motion.draw(shadows);
+    liquids?.draw();
     for (const p of active) {
       const body = chips.world.getRigidBody(p.handle);
       point.copy(body.translation());
@@ -1822,7 +1850,7 @@ export function createStructure(scene, room, chips, audio, camera) {
       p.mesh.matrixWorldNeedsUpdate = true;
       shadows.add(point, q, p.size, p.kind === 'glass');
     }
-    shadows.end();
+    shadows.end(start);
   }
   // Geometry is immutable across snapshots. Only current fragments occupy GPU memory;
   // three.js uploads the previous geometry again if a secondary cut is undone.
@@ -1847,6 +1875,7 @@ export function createStructure(scene, room, chips, audio, camera) {
     };
   }
   function restore(state) {
+    fixedShadows = -1;
     chips.restore(state.chips);
     room.cutCache?.clear();
     clinks.restore(state.clinks);

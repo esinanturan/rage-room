@@ -52,25 +52,93 @@ export function createCrew(scene, camera) {
   const players = new Map();
   const box = new T.BoxGeometry(),
     capsule = new T.CapsuleGeometry(0.5, 1, 4, 10);
-  const rubber = new T.MeshStandardMaterial({ color: 0x24282c });
+  const rubber = new T.Color(0x24282c);
   const visor = new T.MeshStandardMaterial({ color: 0x75cedb, metalness: 0.55, roughness: 0.18 });
   const stripe = new T.MeshBasicMaterial({ color: 0xf1ffd2 });
+  const cloth = new T.MeshStandardMaterial();
+  const batches = [
+    { geometry: capsule, material: cloth },
+    { geometry: box, material: cloth },
+    { geometry: capsule, material: visor },
+    { geometry: box, material: stripe },
+  ];
+  let dirty = false,
+    colorsChanged = false;
+  // Capture both views that contributed to the cached room. Suits don't cast
+  // shadows, so animation outside both views can't change the cached picture.
+  const front = new T.Frustum(),
+    mirror = new T.Frustum(),
+    clip = new T.Matrix4();
+  const bounds = new T.Sphere(new T.Vector3(), 1.14);
+  let reflected = false;
+  function views(eye) {
+    front.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    reflected = !!eye;
+    if (eye) mirror.setFromProjectionMatrix(clip.multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse));
+  }
+  function inView(root) {
+    if (!root.visible) return false;
+    bounds.center.copy(root.position);
+    bounds.center.y -= 0.64;
+    return front.intersectsSphere(bounds) || (reflected && mirror.intersectsSphere(bounds));
+  }
+  // Keep the articulated transforms off the scene graph. Submit all suits in
+  // four draws, sharing the same matrices between the eye and the mirror.
+  const matrix = new T.Matrix4();
+  function prepare() {
+    if (!dirty) return;
+    dirty = false;
+    for (const batch of batches) {
+      const needed = players.size * batch.perSuit;
+      if (needed && (!batch.mesh || batch.mesh.instanceMatrix.count < needed)) {
+        if (batch.mesh) {
+          scene.remove(batch.mesh);
+          batch.mesh.dispose();
+        }
+        const capacity = 2 ** Math.ceil(Math.log2(needed));
+        const mesh = new T.InstancedMesh(batch.geometry, batch.material, capacity);
+        batch.mesh = mesh;
+        colorsChanged = true;
+        mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+        scene.add(mesh);
+      }
+      if (batch.mesh) batch.mesh.count = 0;
+    }
+    for (const { root, parts } of players.values()) {
+      if (!root.visible) continue;
+      root.updateMatrixWorld();
+      for (const { parent, local, color, batch } of parts) {
+        const mesh = batch.mesh;
+        if (colorsChanged && color) mesh.setColorAt(mesh.count, color);
+        mesh.setMatrixAt(mesh.count++, matrix.multiplyMatrices(parent.matrixWorld, local));
+      }
+    }
+    for (const { mesh } of batches) {
+      if (!mesh) continue;
+      mesh.visible = mesh.count > 0;
+      if (!mesh.visible) continue;
+      mesh.computeBoundingSphere();
+      mesh.instanceMatrix.needsUpdate = true;
+      if (colorsChanged && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+    colorsChanged = false;
+  }
   const angles = new T.Euler(0, 0, 0, 'YXZ'),
     rotation = new T.Quaternion();
   function make(id, pos) {
-    const suit = new T.MeshStandardMaterial({ color: new T.Color(suitColor(id)) });
+    const suit = new T.Color(suitColor(id));
     const root = new T.Group(),
       head = new T.Group(),
+      parts = [],
       legs = [],
       arms = [];
-    scene.add(root);
+    root.visible = false;
     root.add(head);
     root.position.copy(pos);
     function part(parent, material, x, y, z, w, h, d, rounded = false) {
-      const mesh = new T.Mesh(rounded ? capsule : box, material);
-      mesh.position.set(x, y, z);
-      mesh.scale.set(w, rounded ? h / 2 : h, d);
-      parent.add(mesh);
+      const batch = batches[material === visor ? 2 : material === stripe ? 3 : rounded ? 0 : 1];
+      const local = new T.Matrix4().makeScale(w, rounded ? h / 2 : h, d).setPosition(x, y, z);
+      parts.push({ parent, local, color: material.isColor ? material : null, batch });
     }
     part(root, suit, 0, -0.44, 0, 0.4, 0.72, 0.26, true);
     part(root, rubber, 0, -0.61, 0, 0.37, 0.08, 0.25);
@@ -93,24 +161,28 @@ export function createCrew(scene, camera) {
       part(leg, stripe, 0, -0.56, 0, 0.156, 0.034, 0.17);
       part(leg, rubber, 0, -0.75, -0.034, 0.175, 0.14, 0.26);
     }
-    return { root, head, legs, arms, suit, pos, yaw: 0, pitch: 0, phase: 0, swing: 0, stride: 0 };
+    for (const batch of batches) batch.perSuit ??= parts.filter((part) => part.batch === batch).length;
+    return { root, head, legs, arms, parts, pos, yaw: 0, pitch: 0, phase: 0, swing: 0, stride: 0 };
   }
-  function remove(id, player) {
-    scene.remove(player.root);
-    player.suit.dispose();
+  function remove(id) {
     players.delete(id);
+    dirty = colorsChanged = true;
   }
   return {
+    views,
+    prepare,
     members(ids) {
-      for (const [id, player] of players) if (!ids.includes(id)) remove(id, player);
+      for (const id of players.keys()) if (!ids.includes(id)) remove(id);
     },
     pose(id, pose) {
       if (!validPose(pose)) return;
-      const pos = new T.Vector3().fromArray(pose);
-      const player = players.get(id) ?? make(id, pos);
-      players.set(id, player);
+      let player = players.get(id);
+      if (!player) {
+        player = make(id, new T.Vector3().fromArray(pose));
+        players.set(id, player);
+      }
       angles.setFromQuaternion(rotation.fromArray(pose, 3));
-      player.pos.copy(pos);
+      player.pos.fromArray(pose);
       player.yaw = angles.y;
       player.pitch = angles.x;
       player.seen = performance.now();
@@ -121,11 +193,12 @@ export function createCrew(scene, camera) {
     },
     step(dt) {
       let changed = false;
-      const k = 1 - Math.exp(-dt * 18);
+      const k = 1 - Math.exp(-dt * 18),
+        now = performance.now();
       for (const [id, p] of players) {
-        if (performance.now() - p.seen > 4000) {
-          remove(id, p);
-          changed = true;
+        if (now - p.seen > 4000) {
+          changed ||= inView(p.root);
+          remove(id);
           continue;
         }
         const { root, head, pos, legs, arms } = p;
@@ -141,9 +214,12 @@ export function createCrew(scene, camera) {
           p.stride < 0.002
         )
           continue;
-        changed = true;
+        dirty = true;
+        changed ||= inView(root);
+        if (root.visible !== visible) colorsChanged = true;
         root.visible = visible;
         root.position.lerp(pos, k);
+        changed ||= inView(root);
         root.rotation.y += k * yaw;
         head.rotation.x += k * (p.pitch - head.rotation.x);
         p.phase += distance * k * 4.3;

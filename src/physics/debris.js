@@ -395,9 +395,11 @@ export async function debris(scene, box, returnWall, optics, windows = []) {
   }
   const fx = particlePool(scene, optics?.power ?? { value: 1 });
   let bodies = [],
+    colorsChanged = false,
     frame = 0,
     nextBirth = Infinity;
   function add(chip) {
+    colorsChanged = true;
     if (bodies.length === maxBodies) world.removeRigidBody(world.getRigidBody(bodies.shift().handle));
     if (chip.born > frame) nextBirth = Math.min(nextBirth, chip.born);
     bodies.push(chip);
@@ -640,19 +642,25 @@ export async function debris(scene, box, returnWall, optics, windows = []) {
       else dummy.scale.copy(o.size);
       dummy.updateMatrix();
       if (o.local) dummy.matrix.multiply(o.local);
-      mesh.setColorAt(mesh.count, o.color);
+      if (colorsChanged) mesh.setColorAt(mesh.count, o.color);
       mesh.setMatrixAt(mesh.count++, dummy.matrix);
       if (dummy.position.y < 0.34) shadows.add(dummy.position, dummy.quaternion, o.size, o.kind === 'glass');
     }
     groups.keycap.visible = groups.keycap.count > 0;
     for (const k in groups) {
       const mesh = groups[k];
-      if (mesh.count) {
-        mesh.instanceMatrix.needsUpdate = true;
-        mesh.instanceColor.needsUpdate = true;
-      }
+      if (!mesh.count) continue;
+      // Slots stay in birth-list order until a spawn, eviction or undo.
+      upload(mesh.instanceMatrix, mesh.count);
+      if (colorsChanged) upload(mesh.instanceColor, mesh.count);
     }
+    colorsChanged = false;
     fx.update(now);
+  }
+  function upload(attribute, count) {
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(0, count * attribute.itemSize);
+    attribute.needsUpdate = true;
   }
   function snapshot() {
     return { physics: world.takeSnapshot(), bodies: bodies.slice(), frame, nextBirth };
@@ -661,6 +669,7 @@ export async function debris(scene, box, returnWall, optics, windows = []) {
     world.free();
     world = R.World.restoreSnapshot(saved.physics);
     bodies = saved.bodies.slice();
+    colorsChanged = true;
     frame = saved.frame;
     nextBirth = saved.nextBirth;
     fx.clear();
@@ -677,6 +686,7 @@ export async function debris(scene, box, returnWall, optics, windows = []) {
       // Keep delayed portions in the same immutable snapshot list. Only the
       // Rapier enabled bit and the fixed-step clock change as a stream unfolds.
       if (++frame === nextBirth) {
+        colorsChanged = true;
         nextBirth = Infinity;
         for (const o of bodies) {
           if (o.born === frame) world.getRigidBody(o.handle).setEnabled(true);

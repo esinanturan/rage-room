@@ -539,6 +539,7 @@ export function vanityMirror(slot, box) {
       sight?.cull(renderer.shadowMap.needsUpdate);
       renderer.render(scene, eye);
       enabled.value = true;
+      return eye;
     } finally {
       sight?.restore();
       sight?.prepare(camera);
@@ -767,7 +768,7 @@ export function apartmentLight(model, box) {
       const kitchen = T.MathUtils.smoothstep(z, 4.08, 5.6);
       const hall = T.MathUtils.smoothstep(camera.position.x, 2.15, 2.85);
       dayExposure.value = 2 ** T.MathUtils.lerp(-0.18 * bedroom - 0.3 * kitchen, 0.08, hall);
-      mirror?.render(renderer, scene, camera, parts, sight);
+      return mirror?.render(renderer, scene, camera, parts, sight);
     };
   }
   return { prepare, shade, update: field.update, reflect };
