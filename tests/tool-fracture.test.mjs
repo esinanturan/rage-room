@@ -533,6 +533,24 @@ test('a pried pull leaves the runner usable, never rejoins a moving tray, and a 
   assert.ok(!pull.loose && !front.moved && !tray.moved);
 });
 
+test('only fully enclosed panels skip physics, including around window recesses', async t => {
+  const wall = (id, z) => Object.assign(
+    part('architecture', 'wall', [1, 1, 0.024], [0, 1, z], 'ceramic'), { id, study: 'wall' });
+  const outside = wall(1, -3.012), inside = wall(2, 0), crossing = wall(3, 3.005);
+  const { body } = await game(t, outside, inside, crossing);
+  assert.ok(!body(outside).collider(0).isEnabled());
+  assert.equal(outside.onRemesh, undefined);
+  for (const item of [inside, crossing]) {
+    assert.ok(body(item).collider(0).isEnabled());
+    assert.equal(typeof item.onRemesh, 'function');
+  }
+  const opening = part('architecture', 'window', [0.01, 1, 1], [-3.06, 1, 0], 'glass');
+  const chips = await debris(new T.Scene(), [-3, 3, -3, 3, 3], null, null, [opening]);
+  t.after(() => chips.world.free());
+  assert.ok(!chips.coveredBySlab(opening.box));
+  assert.ok(chips.coveredBySlab(opening.box.clone().translate(new T.Vector3(0, 0, 1.2))));
+});
+
 test('the walking slab covers buried floor finishes only until they are lifted or released', async (t) => {
   const p = part('architecture', 'tile', [1.2, 0.022, 0.18], [0, -0.011, 0]);
   const bed = part('architecture', 'screed', [1.2, 0.065, 0.9], [0, -0.0545, 0], 'ceramic');

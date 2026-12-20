@@ -284,7 +284,13 @@ export async function debris(scene, box, returnWall, optics, windows = []) {
   world.timestep = 1 / 120;
   world.maxCcdSubsteps = 3;
   const [left, right, back, near, top] = box;
+  const slabs = [];
   function slab(x, y, z, w, h, d, yaw = 0) {
+    // Remember exact solid coverage, including the gaps left for windows.
+    // Allow for the float32 rounding of an imported panel at the boundary.
+    if (!yaw) slabs.push(new T.Box3(
+      new T.Vector3(x - w, y - h, z - d), new T.Vector3(x + w, y + h, z + d),
+    ).expandByScalar(1e-6));
     const desc = R.ColliderDesc.cuboid(w, h, d)
       .setTranslation(x, y, z)
       .setFriction(0.82)
@@ -691,6 +697,7 @@ export async function debris(scene, box, returnWall, optics, windows = []) {
     emit,
     maxBodies,
     sweep,
+    coveredBySlab: bounds => slabs.some(slab => slab.containsBox(bounds)),
     kindOf: (handle) => bodies.find((o) => o.handle === handle)?.kind,
     get world() {
       return world;
