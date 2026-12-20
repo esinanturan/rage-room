@@ -40,7 +40,9 @@ To play on different devices, open your Free4Talk room with `?app-store-dev=true
 
 Opening the game in its own tab starts single-player mode. Inside a Free4Talk room, the owner opens **App Store → Rage Room → Start**, then presses **Play**. Guests click the app icon on the owner's participant tile and press **Play** to join the same apartment. Move away from the shared spawn point to see each other's work suits. Pause to see the app participants, their suit colors and their roles. Free4Talk handles voice.
 
-The owner can restart the apartment for everyone. Undo is disabled during shared play. Pausing affects your screen and audio while the app continues to receive events. The owner leaving ends the round. Guests wait for the owner to return and start again.
+Switching windows or tabs in Free4Talk releases held controls and keeps the game running. Click the game to recapture the mouse. Use Esc or the pause button to pause your own view and audio while the app continues to receive events.
+
+The owner can restart the apartment for everyone. Undo is disabled during shared play. The owner leaving ends the round. Guests wait for the owner to return and start again.
 
 ### Developer preview
 

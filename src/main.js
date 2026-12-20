@@ -55,7 +55,7 @@ start.onclick = async (event) => {
   if (!app) history.pushState({ playing: true, sound: enabled }, '', location.href);
   window.scrollTo(0, 0);
 
-  const pause = createPause(game);
+  const pause = createPause(game, { pauseOnBlur: !app });
   pause.listen((state) => audio.setPaused(state !== 'running'));
   canvas.focus({ preventScroll: true });
   lockPointer(canvas);
@@ -72,7 +72,6 @@ start.onclick = async (event) => {
     const { launch } = await readyWithin(import('./game/session.js'));
     await launch(audio, pause, app);
     pause.start();
-    if (document.hidden) pause.pause();
   } catch (error) {
     console.error('Could not load the apartment', error);
     loading.textContent = '';

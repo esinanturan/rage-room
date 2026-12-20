@@ -19,7 +19,7 @@ export function lockPointer(canvas) {
   }
 }
 
-export function createPause(game) {
+export function createPause(game, { pauseOnBlur = true } = {}) {
   const q = (s) => game.querySelector(s);
   const dialog = q('#pause-menu'),
     canvas = q('canvas'),
@@ -132,9 +132,12 @@ export function createPause(game) {
     if (failed || recovering || echo()) open();
     else resume(true);
   });
+  // Escape can be consumed by the browser. Treat losing capture as Escape
+  // only while the multiplayer frame still has focus.
+  const pauseOnExit = () => pauseOnBlur || (!document.hidden && document.hasFocus());
   document.addEventListener('pointerlockchange', () => {
     const now = document.pointerLockElement === canvas;
-    if (locked && !now) pause();
+    if (locked && !now && pauseOnExit()) pause();
     if (now && paused) document.exitPointerLock();
     locked = now;
   });
@@ -144,7 +147,7 @@ export function createPause(game) {
     // The Esc that only left fullscreen during the pause must not also resume the game.
     if (!now) {
       if (paused) since = performance.now();
-      else pause();
+      else if (pauseOnExit()) pause();
     }
     full = now;
     labelFullscreen();
@@ -152,12 +155,14 @@ export function createPause(game) {
   }
   for (const type of ['fullscreenchange', 'webkitfullscreenchange'])
     document.addEventListener(type, syncFullscreen);
-  addEventListener('blur', () => {
-    if (loaded) pause();
-  });
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) pause();
-  });
+  if (pauseOnBlur) {
+    addEventListener('blur', () => {
+      if (loaded) pause();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) pause();
+    });
+  }
   q('#pause').onclick = pause;
   q('#resume').onclick = () => resume(true);
 
@@ -187,6 +192,7 @@ export function createPause(game) {
     start() {
       loaded = true;
       game.dataset.loaded = '';
+      if (pauseOnBlur && document.hidden) pause();
       if (!paused) canvas.focus({ preventScroll: true });
       emit();
     },
