@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { frameRate } from '../src/game/frame-rate.js';
+import { qualityMode, presets } from '../src/game/quality.js';
+
+test('new and storage-blocked players start on Auto while saved choices survive', () => {
+  for (const saved of [null, undefined, '', 'unknown', 'Auto']) {
+    assert.equal(qualityMode(saved), 'Auto');
+    assert.equal(session(qualityMode(saved)).meter.current.label, 'Medium');
+  }
+  for (const { label } of presets) assert.equal(qualityMode(label), label);
+});
 
 function session(mode = 'Auto') {
   const changes = [], readings = [];

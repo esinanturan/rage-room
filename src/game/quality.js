@@ -8,9 +8,13 @@ export const presets = [
   { label: 'Ultra High', width: 2048, height: 1280, samples: 4, contacts: true, shadowWidth: 4096 },
 ];
 
+export function qualityMode(saved) {
+  return presets.some((p) => p.label === saved) ? saved : 'Auto';
+}
+
 export function preset(label) {
-  if (label === 'Auto') return presets[2];
-  return presets.find((p) => p.label === label) ?? presets[3];
+  // Auto starts at Medium until the first active frame samples arrive.
+  return presets.find((p) => p.label === label) ?? presets[2];
 }
 
 export function setupQuality(controls) {
@@ -27,7 +31,7 @@ export function setupQuality(controls) {
       const text = select.id === 'quality' ? label + ' · ' + width + ' × ' + height : label;
       select.add(new Option(text, label));
     }
-    select.value = saved === 'Auto' ? saved : preset(saved).label;
+    select.value = qualityMode(saved);
     select.addEventListener('change', () => {
       for (const control of controls) control.value = select.value;
       try {

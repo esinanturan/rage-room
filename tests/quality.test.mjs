@@ -5,7 +5,7 @@ import { preset, presets } from '../src/game/quality.js';
 import { contactLighting } from '../src/render/contact.js';
 import { apartmentLight } from '../src/render/daylight.js';
 
-test('graphics presets resize all passes while preserving the camera and original default', () => {
+test('graphics presets resize all passes while preserving the camera and original High settings', () => {
   const camera = new T.PerspectiveCamera(65, 1.6, 0.022, 4000);
   const projection = camera.projectionMatrix.clone();
   const targets = [];
@@ -16,7 +16,7 @@ test('graphics presets resize all passes while preserving the camera and origina
       assert.equal(uniforms.focal.value, uniforms.resolution.value.y * 0.5 * projection.elements[5]);
     },
   };
-  const initial = preset('unknown');
+  const initial = preset('High');
   assert.equal(initial.label, 'High');
   assert.deepEqual([initial.width, initial.height, initial.samples], [1600, 1000, 4]);
   const lighting = contactLighting(renderer, camera, initial, true);

@@ -39,7 +39,7 @@ The drill and West Coast stations each play three tracks. Put the spray can away
 
 Choose a preset beside the sound button before playing, or press **Esc** and change **Graphics** during a round. Each player chooses independently. The browser remembers the selection when local storage is available.
 
-Choose **Auto** to target 60 FPS. It starts at Medium and steps down after sustained frame drops. It tries a higher preset after about eight seconds of smooth active play and waits longer to retry an upgrade that caused a slowdown. Background windows, minimized Free4Talk sessions and idle frames do not drive the adjustments. A slow device or a browser frame cap may still limit the frame rate.
+**Auto** is the default unless you saved a manual preset. It targets 60 FPS, starts at Medium and steps down after sustained frame drops. It tries a higher preset after about eight seconds of smooth active play and waits longer to retry an upgrade that caused a slowdown. Background windows, minimized Free4Talk sessions and idle frames do not drive the adjustments. A slow device or a browser frame cap may still limit the frame rate.
 
 The FPS counter starts enabled. It shows the actual render rate and the current preset, including changes made by Auto. The **Idle** label means the room is reusing its last image and drawing the hand at about 30 FPS. Move, turn or use a tool to measure active gameplay.
 
@@ -48,7 +48,7 @@ The FPS counter starts enabled. It shows the actual render rate and the current 
 | XLow | 768 × 480 | 1024 × 512 | Off | Off |
 | Low | 1024 × 640 | 2048 × 1024 | Off | On |
 | Medium | 1280 × 800 | 2048 × 1024 | Up to 4× | On |
-| High (default) | 1600 × 1000 | 4096 × 2048 | Up to 4× | On |
+| High | 1600 × 1000 | 4096 × 2048 | Up to 4× | On |
 | Ultra High | 2048 × 1280 | 4096 × 2048 | Up to 4× | On |
 
 High preserves the original rendering settings. For slower devices try Medium first, then Low or XLow. XLow skips screen-space contact shading, reflections, glow and motion blur. The mirror, collision geometry, physics and multiplayer interactions stay active in every mode. The initial apartment download is the same for all presets.
