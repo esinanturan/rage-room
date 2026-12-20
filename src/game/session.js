@@ -1,4 +1,4 @@
-import { WebGLRenderer } from 'three';
+import { PCFSoftShadowMap, WebGLRenderer } from 'three';
 import { play } from './play.js';
 import { loadingStep, readyWithin } from './apartment-load.js';
 
@@ -21,23 +21,32 @@ export async function launch(audio, pause, app) {
   const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   loadingStep('Loading apartment engine…');
   const { loadApartment } = await readyWithin(import('./apartment.js'));
-  const { world, media } = await loadApartment(Object.keys(palette), document.querySelector('#quality').value);
-  const { title, layout, recipe, regions } = world;
-  const { model, studio, empty } = media;
-  const room = { model, layout, key: 'apartment', title, studio };
-  return play(
-    {
-      room,
-      canonical: layout,
-      recipe,
-      regions,
-      buffer: null,
-      photo: empty,
-      empty,
-      palette,
-      atlas: null,
-      offsets: null,
-    },
-    { qa: new URLSearchParams(location.search).has('qa'), audio, pause, app, renderer },
-  );
+  renderer.shadowMap.type = PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.enabled = true;
+  const startup = new AbortController();
+  try {
+    const quality = document.querySelector('#quality').value;
+    const { world, media } = await loadApartment(Object.keys(palette), quality, renderer, startup.signal);
+    const { title, layout, recipe, regions } = world;
+    const { model, studio, empty } = media;
+    const room = { model, layout, key: 'apartment', title, studio };
+    return await play(
+      {
+        room,
+        canonical: layout,
+        recipe,
+        regions,
+        buffer: null,
+        photo: empty,
+        empty,
+        palette,
+        atlas: null,
+        offsets: null,
+      },
+      { qa: new URLSearchParams(location.search).has('qa'), audio, pause, app, renderer },
+    );
+  } finally {
+    startup.abort();
+  }
 }

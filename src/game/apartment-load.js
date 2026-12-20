@@ -24,7 +24,7 @@ export async function buildStep(text, detail) {
 
 export function roomDownloads(total, count, signal) {
   const start = performance.now();
-  let loaded = 0, files = 0, last = start, retryUntil = 0;
+  let loaded = 0, files = 0, last = start, retryUntil = 0, graphics = false;
   function update(delta, retry) {
     loaded += delta;
     last = performance.now();
@@ -41,12 +41,16 @@ export function roomDownloads(total, count, signal) {
     else if (seconds >= 3 && rate > 0 && loaded < total) {
       note = mb(rate) + ' MB/s · ~' + Math.ceil((total - loaded) / rate) + 's left';
     }
-    loadingStep('Downloading apartment · ' + Math.floor(fraction * 100) + '%',
+    const title = graphics && files < count ? 'Downloading and preparing graphics' : 'Downloading apartment';
+    loadingStep(title + ' · ' + Math.floor(fraction * 100) + '%',
       mb(loaded) + ' / ' + mb(total) + ' MB · ' + note, fraction);
   }
   show();
   const timer = setInterval(show, 200);
   return {
+    preparingGraphics(active) {
+      graphics = active;
+    },
     async download(href, consume) {
       const result = await roomAsset(href, consume, signal, update);
       files++;

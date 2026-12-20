@@ -161,8 +161,8 @@ export async function linkPrograms(renderer, signal, progress) {
       start = performance.now();
     }
     program.getUniforms();
-    progress();
-    if (++linked % 4 === 0) loadingStep('Preparing materials', linked + ' / ' + count + ' shaders', linked / count);
+    progress?.();
+    if (progress && ++linked % 4 === 0) loadingStep('Preparing materials', linked + ' / ' + count + ' shaders', linked / count);
   }
 }
 

@@ -204,16 +204,19 @@ test('the download meter advances with chunks before a large file finishes and s
     start(controller) { body = controller; },
   })));
   const meter = roomDownloads(4_000_000, 1, new AbortController().signal);
+  meter.preparingGraphics(true);
   const download = meter.download('pack', (response) => response.arrayBuffer());
   body.enqueue(new Uint8Array(1_000_000));
   await flush();
   advance(3000);
   tick();
   assert.equal(bar.value, 0.25);
-  assert.match(step.textContent, /25%/);
+  assert.match(step.textContent, /preparing graphics.*25%/);
   assert.match(detail.textContent, /1.0 .* 4.0 MB.*9s left/);
+  meter.preparingGraphics(false);
   advance(4100);
   tick();
+  assert.match(step.textContent, /Downloading apartment.*25%/);
   assert.match(detail.textContent, /Waiting/);
   body.enqueue(new Uint8Array(3_000_000));
   body.close();

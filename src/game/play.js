@@ -95,8 +95,6 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
   const graphics = el('#quality');
   const quality = preset(graphics.value);
   renderer.setSize(quality.width, quality.height, false);
-  renderer.shadowMap.type = T.PCFSoftShadowMap;
-  renderer.shadowMap.autoUpdate = false;
   const scene = new T.Scene();
   scene.background = new T.Color(0x292e30);
   const camera = new T.PerspectiveCamera(

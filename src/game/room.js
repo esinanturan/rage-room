@@ -948,6 +948,10 @@ function chairCores({ parts, colors }, atlas) {
   });
 }
 
+export function apartmentShader(surfaces) {
+  return common + surfaces + weaveShader + fractureShader;
+}
+
 export async function buildRoom({
   scene,
   room,
@@ -1096,7 +1100,7 @@ export async function buildRoom({
         sun.target.position.z - sun.position.z,
       ).divideScalar(sun.position.y - sun.target.position.y)
     : daylight(sun, lights, bindPose, photo, atlas);
-  const localShader = studio && common + surfaces + weaveShader + fractureShader;
+  const localShader = studio && apartmentShader(surfaces);
   const lamps = lights.children.filter((l) => l.isLight).map((l) => [l, l.intensity]);
   const fixtures = new Map(),
     bulbs = [];

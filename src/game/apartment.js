@@ -7,7 +7,8 @@ import { dressBedside } from './bedside.js';
 import { turnPorcelain, exposeCuts } from '../physics/porcelain.js';
 import { apartmentImages } from './apartment-images.js';
 import { buildStep, loadingStep, roomAsset, roomDownloads } from './apartment-load.js';
-import { textureSize } from './quality.js';
+import { warmApartment } from './shader-warmup.js';
+import { preset, textureSize } from './quality.js';
 import { readPackedGeometry, cutCache } from './packed-geometry.js';
 
 // Load the mesh and texture URLs only after the player enters the apartment.
@@ -258,7 +259,7 @@ function shapeBlade(g, part) {
   g.computeVertexNormals();
 }
 
-export async function loadApartment(colors, quality) {
+export async function loadApartment(colors, quality, renderer, lifetime) {
   loadingStep('Downloading apartment layout…');
   const { pieces: source, lower, upper, eye, look, fov, studies, compression, assetBytes } = await roomAsset(
     url('flat.json'), (response) => response.json(),
@@ -297,24 +298,42 @@ export async function loadApartment(colors, quality) {
   const images = apartmentImages(textures, (name) => url(textureKey(name)), normals);
   const batch = new AbortController();
   const total = keys.reduce((sum, key) => sum + assetBytes[key], 0);
-  const { download, stop } = roomDownloads(total, keys.length, batch.signal);
+  const { download, stop, preparingGraphics } = roomDownloads(total, keys.length, batch.signal);
   function readMesh(file, sealed) {
     return download(url(file), (response) => {
       if (sealed || !compression) return response.arrayBuffer();
       return new Response(response.body.pipeThrough(new DecompressionStream(compression))).arrayBuffer();
     });
   }
-  let groups;
+  const layout = {
+    box: [lower[1] / 100, upper[1] / 100, -upper[0] / 100, -lower[0] / 100, upper[2] / 100],
+    camera: [eye[1] / 100, eye[2] / 100, -eye[0] / 100],
+    focal: 800 / Math.tan(T.MathUtils.degToRad(fov * 0.5)),
+    rotation: new T.Quaternion()
+      .setFromEuler(new T.Euler(T.MathUtils.degToRad(look[0]), -T.MathUtils.degToRad(look[1]), 0, 'YXZ'))
+      .toArray(),
+    placed: {},
+  };
+  const rig = new T.Group();
+  const light = apartmentLight(rig, layout.box);
+  let groups, mirror;
   try {
-    [groups] = await Promise.all([
+    const transfers = Promise.all([
       readPackedGeometry(source, readMesh, (p) => p.profile === 'exterior' && Object.hasOwn(radiance, p.role)),
       images.fetch(download),
     ]);
+    preparingGraphics(true);
+    void warmApartment({
+      renderer, lifetime, signal: batch.signal, source, colors, samples: preset(quality).samples,
+      material, rig, light, textures, normals,
+    }).finally(() => preparingGraphics(false));
+    [groups] = await transfers;
   } catch (error) {
     batch.abort();
     throw error;
   } finally {
     stop();
+    batch.abort();
   }
   await buildStep('Setting up furniture…');
   const model = new T.Group(),
@@ -326,20 +345,10 @@ export async function loadApartment(colors, quality) {
     parts = [],
     view = [],
     fruit = new Map();
-  let mirror;
   for (const p of source)
     if (!p.shard && p.profile !== 'exterior' && p.profile !== 'instrument' && !objects.has(p.object))
       objects.set(p.object, objects.size + 1);
   const key = (id) => 'src-' + String(id).padStart(2, '0');
-  const layout = {
-    box: [lower[1] / 100, upper[1] / 100, -upper[0] / 100, -lower[0] / 100, upper[2] / 100],
-    camera: [eye[1] / 100, eye[2] / 100, -eye[0] / 100],
-    focal: 800 / Math.tan(T.MathUtils.degToRad(fov * 0.5)),
-    rotation: new T.Quaternion()
-      .setFromEuler(new T.Euler(T.MathUtils.degToRad(look[0]), -T.MathUtils.degToRad(look[1]), 0, 'YXZ'))
-      .toArray(),
-    placed: {},
-  };
   let slice = performance.now(), assembled = 0;
   for (const p of source) {
     if (p.shard) continue;
@@ -603,12 +612,12 @@ export async function loadApartment(colors, quality) {
   addOvenLining(parts, pieces, fragments);
   dressBedside(parts, pieces, fragments, regions, layout.placed, key);
   fragments.clear();
-  const light = apartmentLight(model, layout.box);
+  model.add(...rig.children);
   for (const { material } of scenery) {
     material.onBeforeCompile = light.shade;
     images.bindNormal(material);
   }
-  function material(source, shared, helpers) {
+  function material(source, shared, helpers, reflection = mirror) {
     const mat = studioMaterial(source, shared, helpers),
       base = mat.onBeforeCompile;
     mat.onBeforeCompile = (shader) => {
@@ -620,9 +629,9 @@ export async function loadApartment(colors, quality) {
       if (source.userData.citrusShape) shader.uniforms.citrusShape = { value: source.userData.citrusShape };
       if (mat.defines.TILED_FINISH || mat.defines.METAL_DETAIL)
         shader.uniforms.patinaMap = { value: textures.get(patina) };
-      if (mat.defines.LOOP_PILE || mat.defines.OPEN_CRUMB || mat.defines.TOUCH_GLASS)
+      if (mat.defines.SOFT_WEAVE || mat.defines.OPEN_CRUMB || mat.defines.TOUCH_GLASS)
         shader.uniforms.contactRelief = { value: textures.get(relief) };
-      if (mat.defines.WALL_MIRROR) mirror.shade(shader);
+      if (mat.defines.WALL_MIRROR) reflection.shade(shader);
     };
     images.bindNormal(mat);
     return mat;

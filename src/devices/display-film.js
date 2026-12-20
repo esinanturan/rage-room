@@ -299,6 +299,14 @@ const laminate = `
   }
 `;
 
+export function shadeDisplay(s) {
+  s.fragmentShader =
+    declarations +
+    s.fragmentShader
+      .replace('#include <lights_physical_fragment>', fingerprints)
+      .replace('#include <opaque_fragment>', laminate + '\n#include <opaque_fragment>');
+}
+
 export function displayFilm(p, batch) {
   const frame = panelFrame(p, batch),
     { origin, u, v, n, width, height, density, thickness } = frame;
@@ -339,11 +347,7 @@ export function displayFilm(p, batch) {
         filmHits: { value: spots },
         filmState: { value: state },
       });
-      s.fragmentShader =
-        declarations +
-        s.fragmentShader
-          .replace('#include <lights_physical_fragment>', fingerprints)
-          .replace('#include <opaque_fragment>', laminate + '\n#include <opaque_fragment>');
+      shadeDisplay(s);
     };
     layer.mesh.material = layer.base = mat;
     // Loose scales inherit the original finish, not the active driver fault.

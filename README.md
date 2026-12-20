@@ -55,7 +55,7 @@ Medium and High switch from multisampling to a lighter edge filter while debris 
 
 On Free4Talk Pages the game chooses surface textures when you press **Play**. XLow and Low use maps up to 512 pixels wide or tall, Medium uses up to 768, and High and Ultra High keep the originals. Auto uses 512 when the browser reports 4 GB of memory or less and 768 otherwise. Changing graphics mid-round adjusts rendering immediately. Exit and press Play again to change texture detail.
 
-The download bar measures the apartment meshes and textures, including files read from cache. The time estimate covers this step only. The next steps show world construction, physics, textures and shader preparation. On a first visit, the graphics driver can take extra time to draw the first frame.
+The download bar measures the apartment meshes and textures, including files read from cache. The time estimate covers the download only. The game starts compiling the apartment shaders during the transfer. Browsers with parallel shader compilation also prepare the reflection and camera passes in small offscreen batches. When the files arrive, the game builds the room, sets up physics, uploads textures and finishes any remaining shader work.
 
 Rapier runs two 120 Hz steps per simulation tick on every preset. With 64 or more awake chips, continuous collision detection stops fast bodies at their first impact in each step. A rebound can continue on the next step. The usual three collision passes return as the pile settles.
 
