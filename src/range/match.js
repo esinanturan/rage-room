@@ -38,11 +38,27 @@ export function score([x, y], mode = 'practice', time = 0) {
 
 const validId = (id) => typeof id === 'string' && id.length > 0 && id.length <= 128;
 const natural = n => Number.isSafeInteger(n) && n >= 0;
-const pair = (a, valid) => Array.isArray(a) && a.length === 2 && a.every(valid);
-const validRing = n => natural(n) && n <= 10;
-const validDuel = (d, owner) => d && pair(d.players, validId) && d.players[0] === owner &&
-  d.players[1] !== owner && natural(d.wave) && pair(d.lives, n => natural(n) && n <= 3) &&
-  pair(d.rings, n => n === null || validRing(n)) && pair(d.previous, validRing);
+const validRing = n => n === null || (natural(n) && n <= 10);
+function validDuel(d, owner, current) {
+  if (!Array.isArray(d?.players) || d.players.length < 2 || d.players.length > 128 ||
+      d.players[0] !== owner || !d.players.every(validId) || new Set(d.players).size !== d.players.length ||
+      !natural(d.wave)) return false;
+  const aligned = (a, valid) => Array.isArray(a) && a.length === d.players.length && a.every(valid);
+  if (!aligned(d.lives, n => natural(n) && n <= 3) || !aligned(d.rings, validRing) ||
+      !aligned(d.previous, validRing)) return false;
+  return !current || (d.wave >= current.wave && current.players.length === d.players.length &&
+    d.players.every((id, i) => id === current.players[i] && d.lives[i] <= current.lives[i]));
+}
+
+// Null means out before this round. A player still competing who didn't fire scores zero.
+function losingRing(scores) {
+  let low = 11, high = -1;
+  for (const score of scores) if (score !== null) {
+    low = Math.min(low, score);
+    high = Math.max(high, score);
+  }
+  return low < high ? low : null;
+}
 const validStats = s => s && natural(s.hits) && natural(s.chain) && natural(s.best) &&
   s.chain <= s.best && s.best <= s.hits && (s.wave === -1 || natural(s.wave));
 
@@ -57,12 +73,27 @@ export function rangeMatch(app, { status, clear, impact, point, clock = () => pe
   let mode = 'practice', start = 0, pausedAt, requested, transit = 0;
   const elapsed = () => (pausedAt ?? clock()) - start;
   const host = () => owner === me;
-  const opponent = () => joined.values().next().value;
-  function winner() {
+  // Build the lookup only on roster changes and verdicts, never in the render loop.
+  const seats = new Map();
+  let remaining, winner, cutoff;
+  function standings(next) {
+    duel = next;
+    seats.clear();
+    remaining = 0;
+    winner = undefined;
     if (!duel) return;
-    if (!duel.lives[0]) return duel.players[1];
-    if (!duel.lives[1]) return duel.players[0];
+    cutoff = losingRing(duel.previous);
+    duel.players.forEach((id, i) => {
+      seats.set(id, i);
+      if (duel.lives[i]) {
+        remaining++;
+        winner = id;
+      }
+    });
+    if (remaining !== 1) winner = undefined;
   }
+  const finished = () => !!duel && remaining <= 1;
+  const active = id => !duel || (!finished() && duel.lives[seats.get(id)] > 0);
   const send = (ids, op, fields, protocol = 'TCP') =>
     app?.send(ids, { type: 'poligon', op, round, ...fields }, protocol);
   function reset(next, drill = 'practice', time = 0) {
@@ -75,7 +106,7 @@ export function rangeMatch(app, { status, clear, impact, point, clock = () => pe
     limits.clear();
     records.clear();
     stats.clear();
-    duel = null;
+    standings(null);
     broken = pending = -1;
     clear();
   }
@@ -91,36 +122,43 @@ export function rangeMatch(app, { status, clear, impact, point, clock = () => pe
       stats: [...stats], broken, duel });
   }
   function verdict() {
+    standings(duel);
     send(peers, 'verdict', { seq: ++seq, duel, time: elapsed() });
     status();
   }
   // Only the owner settles the duel. A suspension can skip empty rounds,
   // which are ties, without looping over every missed timer.
   function advance() {
-    if (!duel || !host() || winner()) return;
+    if (!duel || !host() || finished()) return;
     const due = Math.floor((elapsed() + interval('duel') - duelWindow) / interval('duel'));
     if (due <= duel.wave) return;
-    const [a, b] = duel.rings.map(n => n ?? 0);
-    if (a !== b) duel.lives[a < b ? 0 : 1]--;
-    duel.previous = [a, b];
-    duel.rings = [null, null];
+    duel.previous = duel.rings.map((ring, i) => duel.lives[i] ? ring ?? 0 : null);
+    const low = losingRing(duel.previous);
+    if (low !== null) duel.previous.forEach((ring, i) => {
+      if (ring === low) duel.lives[i]--;
+    });
+    duel.rings.fill(null);
     duel.wave = due;
     verdict();
   }
-  function leave(id) {
-    if (!joined.delete(id)) return;
-    if (duel?.players[1] === id && !winner()) {
-      duel.lives[1] = 0;
-      verdict();
+  function leave(ids) {
+    let changed = false;
+    for (const id of ids) {
+      if (!joined.delete(id) || !duel || !active(id)) continue;
+      const i = seats.get(id);
+      duel.lives[i] = 0;
+      duel.rings[i] = null;
+      changed = true;
     }
-    status();
+    if (changed) verdict();
+    else status();
   }
   function permitted(id, time) {
     if (!playable(mode, time)) return false;
     const wave = waveAt(mode, time);
     if (mode === 'clay') return broken !== wave;
     if (oneShot(mode) && stats.get(id)?.wave === wave) return false;
-    return !duel || (!winner() && duel.players.includes(id) && duel.wave === wave);
+    return !duel || (active(id) && duel.wave === wave);
   }
   function chain(id, wave) {
     const s = stats.get(id);
@@ -131,7 +169,7 @@ export function rangeMatch(app, { status, clear, impact, point, clock = () => pe
     const hit = score(ray, mode, time);
     const wave = waveAt(mode, time);
     if (hit.disc) broken = wave;
-    if (duel) duel.rings[duel.players.indexOf(id)] = hit.points;
+    if (duel) duel.rings[seats.get(id)] = hit.points;
     const s = stats.get(id) ?? { hits: 0, best: 0 };
     s.chain = hit.points ? chain(id, wave) + 1 : 0;
     s.wave = wave;
@@ -168,10 +206,13 @@ export function rangeMatch(app, { status, clear, impact, point, clock = () => pe
     send(peers, 'shot', { id, ray, seq, time });
   }
   function restart(drill = mode) {
-    if (!host() || !isDrill(drill) || (drill === 'duel' && !opponent())) return;
+    if (!host() || !isDrill(drill) || (drill === 'duel' && !joined.size)) return;
     reset(crypto.randomUUID(), drill, -leadIn(drill));
-    if (mode === 'duel') duel = { players: [me, opponent()], wave: 0, lives: [3, 3],
-      rings: [null, null], previous: [0, 0] };
+    if (mode === 'duel') {
+      const players = [me, ...joined];
+      standings({ players, wave: 0, lives: players.map(() => 3),
+        rings: players.map(() => null), previous: players.map(() => null) });
+    }
     publish(peers);
     status();
   }
@@ -181,7 +222,8 @@ export function rangeMatch(app, { status, clear, impact, point, clock = () => pe
     peers = members.map(p => p.id).filter(id => id !== me);
     for (const map of [records, limits, stats])
       for (const id of map.keys()) if (id !== me && !peers.includes(id)) map.delete(id);
-    for (const id of joined) if (!peers.includes(id)) leave(id);
+    const departed = [...joined].filter(id => !peers.includes(id));
+    if (departed.length && next === owner) leave(departed);
     if (next !== owner) {
       joined.clear();
       owner = next;
@@ -199,10 +241,10 @@ export function rangeMatch(app, { status, clear, impact, point, clock = () => pe
   app?.receive((from, m) => {
     if (m.type !== 'poligon') return;
     const { op, ray, id } = m;
-    if (op === 'aim' && round && m.round === round && validAim(ray) && allow(from, 'aim', 55))
+    if (op === 'aim' && round && m.round === round && active(from) && validAim(ray) && allow(from, 'aim', 55))
       point(from, ray);
     if (host()) {
-      if (op === 'leave') leave(from);
+      if (op === 'leave' && joined.has(from)) leave([from]);
       if (op === 'join' && allow(from, 'join', 250)) {
         joined.add(from);
         advance();
@@ -216,7 +258,7 @@ export function rangeMatch(app, { status, clear, impact, point, clock = () => pe
     if (!Number.isFinite(m.time) || m.time > Number.MAX_SAFE_INTEGER) return;
     if (op === 'state') {
       if (!isDrill(m.mode) || m.time < -leadIn(m.mode) ||
-          (m.mode === 'duel' ? !validDuel(m.duel, owner) : m.duel !== null) ||
+          (m.mode === 'duel' ? !validDuel(m.duel, owner, m.round === round && duel) : m.duel !== null) ||
           !(m.broken === -1 || (m.mode === 'clay' && natural(m.broken))) ||
           !Array.isArray(m.stats) || m.stats.length > 128 ||
           !m.stats.every(s => Array.isArray(s) && validId(s[0]) && validStats(s[1]))) return;
@@ -236,7 +278,7 @@ export function rangeMatch(app, { status, clear, impact, point, clock = () => pe
       requested = undefined;
       reset(m.round, m.mode, m.time + transit);
       seq = m.seq;
-      duel = m.duel;
+      standings(m.duel);
       broken = m.broken;
       for (const [id, value] of m.stats) stats.set(id, value);
       for (const [id, value] of m.records) records.set(id, value);
@@ -249,8 +291,8 @@ export function rangeMatch(app, { status, clear, impact, point, clock = () => pe
       status();
     } else if (m.round === round && m.seq > seq && (op === 'verdict' || op === 'shot')) {
       if (m.seq !== seq + 1) return join();
-      if (op === 'verdict' && duel && validDuel(m.duel, owner)) {
-        duel = m.duel;
+      if (op === 'verdict' && duel && validDuel(m.duel, owner, duel)) {
+        standings(m.duel);
         seq = m.seq;
         status();
       } else if (op === 'shot' && validId(id) && validAim(ray) && permitted(id, m.time)) {
@@ -261,9 +303,14 @@ export function rangeMatch(app, { status, clear, impact, point, clock = () => pe
   const match = {
     me, host, restart, elapsed, advance,
     leave() { if (owner && !host()) send([owner], 'leave'); },
-    get canDuel() { return !!opponent(); },
+    get canDuel() { return joined.size > 0; },
+    get entrants() { return joined.size + 1; },
+    seat(id) { return seats.get(id); },
+    get remaining() { return remaining; },
+    get cutoff() { return cutoff; },
+    get finished() { return finished(); },
     get duel() { return duel; },
-    get winner() { return winner(); },
+    get winner() { return winner; },
     get broken() { return broken; },
     get stats() { return stats; },
     get streak() { return chain(me, waveAt(mode, elapsed())); },
@@ -294,7 +341,7 @@ export function rangeMatch(app, { status, clear, impact, point, clock = () => pe
       }
     },
     aim(time, ray) {
-      if (!round || !peers.length || time - lastAim < 110) return;
+      if (!round || !peers.length || !active(me) || time - lastAim < 110) return;
       // Keep a stationary sight visible without broadcasting every frame.
       if (lastRay && ray[0] === lastRay[0] && ray[1] === lastRay[1] && time - lastAim < 650) return;
       lastRay = ray;

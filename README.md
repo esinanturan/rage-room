@@ -85,7 +85,7 @@ In the lobby, select **Poligon · Shooting range** and press **Play**. In Free4T
 
 Aim with the mouse or arrow keys, hold Shift or the right mouse button to zoom, click or press Enter to shoot, and press R to reload. On touchscreens drag to aim and use the on-screen buttons. Five paper targets score up to ten points per shot. Pause to compare scores. The owner can reset scores and replace the targets. The range generates its own textures and geometry locally.
 
-Choose a drill from the in-game buttons, press **1–7**, or press **Esc** for clickable controls while the mouse is captured. Changing drills resets all scores. Consecutive scoring shots earn **2×** at 3 hits, **3×** at 6 and **4×** at 9. A miss breaks the streak. In Clays, Precision and Duel, skipping a target also breaks it.
+Choose a drill from the in-game buttons, press **1–7**, or press **Esc** for clickable controls while the mouse is captured. Changing drills resets all scores. Consecutive scoring shots earn **2×** at 3 hits, **3×** at 6 and **4×** at 9. A miss breaks the streak. In Clays, Precision and Knockout, skipping a target also breaks it.
 
 | Key | Drill | Rules |
 | --- | --- | --- |
@@ -95,7 +95,9 @@ Choose a drill from the in-game buttons, press **1–7**, or press **Esc** for c
 | 4 | Time trial | After a three-second countdown, score for 30 seconds. A fresh target appears every two seconds. Press 4 again after the results to replay. |
 | 5 | Clays | Ten discs fly across the range. The first person to break each disc earns 10 base points. |
 | 6 | Precision | Take one shot per target within four seconds. The green zone shrinks every two targets, from ring 6 to a bullseye. |
-| 7 | Duel | The owner faces the first guest to join Poligon. Other players spectate. Each player has three lives and one shot per six-second round. The lower ring loses a life. A timeout scores zero and ties cost neither player a life. Combos affect points only. |
+| 7 | Knockout | Everyone in Poligon at the start gets three lives and one shot per six-second round. Everyone tied for last loses a life unless all remaining players tie. Timeouts count as zero. Combos affect points only. Last player standing wins. |
+
+Wait for everyone to press **Play** before starting Knockout. The owner can check the ready count in the pause menu. During the match, press **Esc** to see player numbers, names and remaining lives. Eliminated players and late arrivals watch until the owner starts a rematch. Guests who leave forfeit their lives. The owner must keep Poligon open to host the match, even after elimination.
 
 In Free4Talk the room owner starts drills for everyone. The shared clock keeps running while a player is paused. Solo play freezes the clock in the pause menu.
 

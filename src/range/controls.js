@@ -8,7 +8,7 @@ const icons = [
   '<circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v4m6 2 2-2m-8 8 3-4"/>',
   '<ellipse cx="13" cy="11" rx="9" ry="4" transform="rotate(-25 13 11)"/><path d="m3 17 4-2m-3 6 6-3"/>',
   '<circle cx="12" cy="12" r="7"/><path d="M12 2v6m0 8v6M2 12h6m8 0h6"/>',
-  '<circle cx="7" cy="8" r="3"/><circle cx="17" cy="8" r="3"/><path d="M2 19v-2a5 5 0 0 1 9-3m11 5v-2a5 5 0 0 0-9-3m-1 1v6"/>',
+  '<path d="M7 3h10v6a5 5 0 0 1-10 0ZM7 5H3v2a5 5 0 0 0 5 5m9-7h4v2a5 5 0 0 1-5 5m-4 2v6m-5 1h10"/>',
 ];
 
 function buttons() {
@@ -67,14 +67,16 @@ export function rangeControls(game, hud, match, pause) {
         const waiting = button.dataset.drill === 'duel' && !match.canDuel;
         button.disabled = waiting || (active && !finished);
         if (button.dataset.drill === 'duel')
-          button.title = waiting ? 'A second player must enter Poligon' : 'Three lives · One shot each per round';
+          button.title = waiting ? 'A second player must enter Poligon' :
+            match.entrants + ' players ready · Three lives · One shot each per round';
       }
     }
     name.textContent = label;
     restart.disabled = !host || (mode === 'duel' && !match.canDuel);
     restart.textContent = mode === 'trial' ? 'Restart trial' : mode === 'duel' ? 'Rematch' : 'Reset scores';
     caption.textContent = !host ? 'The owner chooses the drill.' : match.canDuel ?
-      'Starting a new drill resets scores' : 'Duel unlocks when a second player enters Poligon.';
+      match.entrants + ' ready for Knockout · New drills reset scores' :
+      'Knockout unlocks when a second player enters Poligon.';
     hint.textContent = (mode === 'practice' ? 'Click to fire · Shift to zoom · R to reload' : description) +
       (host ? ' · 1–7 to switch · Esc for controls' : '');
     if (finished) result();
@@ -89,11 +91,15 @@ export function rangeControls(game, hud, match, pause) {
     let title = match.mode === 'trial' ? 'Time’s up' : label + ' complete';
     let headline = score + ' pts';
     if (match.duel) {
-      const i = match.duel.players.indexOf(match.me);
-      title = i < 0 ? 'Duel over' : match.winner === match.me ? 'Victory' : 'Eliminated';
-      const survivor = match.duel.lives.indexOf(0) === 0 ? 1 : 0;
-      const who = match.winner === match.me ? 'You' : survivor === 0 ? 'Owner' : 'Guest';
-      headline = who + ' · ' + match.duel.lives[survivor] + '–0';
+      const survivor = match.seat(match.winner);
+      title = match.seat(match.me) === undefined ? 'Knockout over' : match.winner === match.me ? 'Victory' : 'Eliminated';
+      if (survivor === undefined) headline = 'No winner';
+      else {
+        const who = match.winner === match.me ? 'You' : survivor === 0 ? 'Owner' :
+          match.duel.players.length === 2 ? 'Guest' : 'Player ' + (survivor + 1);
+        headline = match.duel.players.length === 2 ? who + ' · ' + match.duel.lives[survivor] + '–0' :
+          who === 'You' ? 'Last standing' : who + ' wins';
+      }
     }
     const attempts = shots + (shots === 1 ? ' shot' : ' shots');
     const summary = match.mode === 'trial' ? attempts :
@@ -105,10 +111,18 @@ export function rangeControls(game, hud, match, pause) {
       <span>${replay}</span>`;
   }
   function duelText(duel, wave, intermission) {
-    const i = duel.players.indexOf(match.me);
-    if (i < 0) return 'Spectating · Owner ' + duel.lives[0] + ' – ' + duel.lives[1] + ' Guest';
-    const lives = 'You ' + duel.lives[i] + ' – ' + duel.lives[1 - i] + ' Rival';
+    const i = match.seat(match.me);
+    const count = match.remaining + '/' + duel.players.length + ' left';
+    if (i === undefined) return 'Spectating · ' + count;
+    if (!duel.lives[i]) return 'Eliminated · ' + count;
+    const pair = duel.players.length === 2;
+    const lives = pair ? 'You ' + duel.lives[i] + ' – ' + duel.lives[1 - i] + ' Rival' :
+      duel.lives[i] + (duel.lives[i] === 1 ? ' life' : ' lives') + ' · ' + count;
     if (intermission && duel.wave > wave) {
+      if (!pair) {
+        const outcome = match.cutoff === null ? 'Tie' : duel.previous[i] === match.cutoff ? '−1 life' : 'Safe';
+        return outcome + ' · ' + lives;
+      }
       const a = duel.previous[i], b = duel.previous[1 - i];
       return (a === b ? 'Tie' : a > b ? 'Won' : 'Lost') + ' ' + a + '–' + b + ' · ' + lives;
     }
@@ -117,7 +131,7 @@ export function rangeControls(game, hud, match, pause) {
   let lastChain = -1;
   function tick(time, aim) {
     const mode = match.mode, limit = deadline(mode), duel = match.duel;
-    const end = time >= limit || !!match.winner;
+    const end = time >= limit || match.finished;
     const wave = time < 0 || end ? -1 : waveAt(mode, time);
     const period = interval(mode);
     const age = wave < 0 ? 0 : time % period;
@@ -136,7 +150,7 @@ export function rangeControls(game, hud, match, pause) {
       timer.hidden = !duel && !Number.isFinite(limit);
       message.hidden = !end && time >= 0;
     }
-    if (time < 0) {
+    if (time < 0 && !end) {
       const prompt = 'Ready · ' + Math.ceil(-time / 1000);
       if (message.textContent !== prompt) message.textContent = prompt;
       message.hidden = false;

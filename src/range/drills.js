@@ -6,7 +6,7 @@ export const drills = [
   ['trial', 'Time trial', 'Score as many points as you can in 30 seconds'],
   ['clay', 'Clays', 'Break 10 flying discs · First hit claims the clay'],
   ['precision', 'Precision', 'One shot per paper · Hit inside the highlighted ring'],
-  ['duel', 'Duel', 'One shot each · Lower ring loses a life · Ties are safe'],
+  ['duel', 'Knockout', 'One shot each · Lowest scores lose a life unless everyone ties'],
 ];
 export const countdown = 3000, duration = 30000;
 export const duelWindow = 6000, targetCount = 10;

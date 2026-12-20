@@ -240,6 +240,8 @@
   .range-hud .range-drills { gap: 1px; padding: 3px; }
   .game .range-hud .range-drills button { padding: 0 1px; }
   .poligon #fps { left: 4px; top: 92px; }
+  .range-challenge { font-size: 10px; padding-inline: 6px; }
+  .range-message b { font-size: 26px; }
   .range-board { left: 8px; transform: none; }
   .poligon #pause { width: 32px; height: 32px; right: 6px; }
   .range-board span { font-size: 8px; padding: 0 3px; }

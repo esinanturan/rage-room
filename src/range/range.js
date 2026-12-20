@@ -143,8 +143,8 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
     </dl>
     <p>Hit 3, 6 or 9 in a row for 2×, 3× or 4× points. A miss resets your combo.
     In Precision, hit the green zone with one shot. In Clays, the first hit breaks the disc.</p>
-    <p>Duel pairs the owner with the first guest in Poligon. One shot each in six seconds.
-    The lower ring loses a life. Ties are safe. Last player standing wins.
+    <p>Knockout includes everyone in Poligon at the start. Three lives, one shot each in six seconds.
+    All players tied for last lose a life unless everyone ties. Late arrivals watch until the rematch.
     ${app ? 'The room clock keeps running while paused.' : ''}</p>`;
   const hud = document.createElement('div');
   hud.className = 'range-hud';
@@ -173,10 +173,14 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
         const row = crew.children[i];
         if (!row) return;
         const [score, attempts] = match.records.get(id) ?? [0, 0];
-        const lives = match.duel?.lives[match.duel.players.indexOf(id)];
+        const seat = match.seat(id);
+        const lives = match.duel?.lives[seat];
+        const label = match.duel && match.duel.players.length > 2 && seat !== undefined ?
+          'P' + (seat + 1) : role === 'OWNER' ? 'Owner' : 'Guest';
+        const state = !match.duel ? '' : seat === undefined ? 'Watching' : match.winner === id ? 'Winner' :
+          lives === 0 ? 'Out' : lives + (lives === 1 ? ' life' : ' lives');
         row.lastElementChild.textContent = (id === match.me ? 'You · ' : '') +
-          (role === 'OWNER' ? 'Owner' : 'Guest') + ' · ' + score + ' pts / ' + attempts +
-          (lives === undefined ? '' : ' · ' + lives + (lives === 1 ? ' life' : ' lives'));
+          label + ' · ' + score + ' pts / ' + attempts + (state ? ' · ' + state : '');
       });
     }
   }
@@ -406,7 +410,7 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
     camera.fov = 54 - zoom * 26;
     camera.updateProjectionMatrix();
     targets.forEach((target, i) => {
-      target.visible = live && !match.winner && mode !== 'clay' && (wave < 0 || i === laneAt(wave));
+      target.visible = live && !match.finished && mode !== 'clay' && (wave < 0 || i === laneAt(wave));
       if (!target.visible) return;
       target.position.x = lanes[i][0] + (mode === 'moving' ? slide(i, time) : 0);
       target.rotation.y = wave < 0 ? 0 : turn(mode, time);

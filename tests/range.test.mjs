@@ -17,15 +17,15 @@ test('each Poligon paper scores the same at all three distances', () => {
   for (const aim of [null, [Infinity, 0], [0, NaN], [0], [4, 9], ['0', 0]]) assert.ok(!validAim(aim));
 });
 
-function room(clock) {
-  const members = [{ id: 'a', role: 'OWNER' }, { id: 'b', role: 'GUEST' }, { id: 'c', role: 'GUEST' }];
-  const handlers = new Map();
-  return id => {
+function room(clock, ids = ['a', 'b', 'c']) {
+  const members = ids.map((id, i) => ({ id, role: i ? 'GUEST' : 'OWNER' }));
+  const handlers = new Map(), watchers = new Map();
+  function join(id) {
     const events = [], sights = [];
     const game = rangeMatch({
       me: members.find(p => p.id === id),
       members,
-      watch(fn) { fn(); },
+      watch(fn) { watchers.set(id, fn); fn(); },
       receive(fn) { handlers.set(id, fn); },
       send(ids, data) {
         for (const peer of ids) handlers.get(peer)?.(id, structuredClone(data));
@@ -38,7 +38,16 @@ function room(clock) {
     });
     game.start();
     return { game, events, sights, receive: handlers.get(id) };
+  }
+  join.remove = (...ids) => {
+    for (const id of ids) {
+      members.splice(members.findIndex(p => p.id === id), 1);
+      handlers.delete(id);
+      watchers.delete(id);
+    }
+    for (const update of watchers.values()) update();
   };
+  return join;
 }
 
 test('shared paper restores holes without replaying effects, only owner can reset scores', () => {
@@ -282,8 +291,110 @@ test('duel settles raw rings, blocks extra shots and spectators, and stops at el
   assert.equal(guest.game.live, false);
   owner.game.restart();
   assert.equal(guest.game.winner, undefined);
-  assert.deepEqual(guest.game.duel.lives, [3, 3]);
+  assert.deepEqual(guest.game.duel.lives, [3, 3, 3]);
+  ms += countdown + 500;
+  assert.ok(viewer.game.live);
   assert.equal(guest.game.records.size, 0);
+});
+
+test('four players share a knockout, including simultaneous losses and a final between guests', () => {
+  let ms = 0;
+  const join = room(() => ms, ['a', 'b', 'c', 'd', 'e']);
+  const players = ['a', 'b', 'c', 'd'].map(id => join(id).game);
+  const [owner, b, c, d] = players;
+  owner.restart('duel');
+  assert.deepEqual(d.duel.players, ['a', 'b', 'c', 'd']);
+  let wave = 0;
+  function settle(shots, lives) {
+    ms = countdown + wave * interval('duel') + 500;
+    for (const player of shots) player.fire(bull(wave));
+    ms += duelWindow - 500;
+    owner.advance();
+    assert.deepEqual(owner.duel.lives, lives);
+    for (const player of players) assert.deepEqual(player.duel, owner.duel);
+    wave++;
+  }
+  settle(players, [3, 3, 3, 3]);
+  settle([b, c], [2, 3, 3, 2]);
+  settle([b, c], [1, 3, 3, 1]);
+  settle([b, c], [0, 3, 3, 0]);
+  assert.equal(owner.winner, undefined);
+  assert.equal(owner.remaining, 2);
+  const late = join('e').game;
+  players.push(late);
+  assert.deepEqual(late.duel, owner.duel);
+  ms += 2500;
+  assert.ok(!owner.live && !d.live && !late.live && b.live && c.live);
+  settle(players, [0, 3, 3, 0]);
+  assert.deepEqual(owner.records.get('d'), [10, 1]);
+  assert.equal(owner.records.has('e'), false);
+  settle([c], [0, 2, 3, 0]);
+  settle([c], [0, 1, 3, 0]);
+  settle([c], [0, 0, 3, 0]);
+  for (const player of players) assert.equal(player.winner, 'c');
+  owner.restart();
+  assert.deepEqual(late.duel.lives, [3, 3, 3, 3, 3]);
+});
+
+test('a forfeit removes only that player, including after a reconnect', () => {
+  let ms = 0;
+  const join = room(() => ms), owner = join('a').game, b = join('b').game, c = join('c').game;
+  owner.restart('duel');
+  ms = countdown + 500;
+  b.fire(bull(0));
+  b.leave();
+  assert.deepEqual(c.duel.lives, [3, 0, 3]);
+  const back = join('b').game;
+  assert.equal(back.live, false);
+  ms = countdown + duelWindow;
+  owner.advance();
+  assert.deepEqual(back.duel.lives, [3, 0, 3]);
+  join.remove('c');
+  assert.equal(back.winner, 'a');
+  owner.restart();
+  assert.deepEqual(back.duel.players, ['a', 'b']);
+});
+
+test('Knockout penalizes only the lowest ring and ignores inactive players in a tie', () => {
+  let ms = 0;
+  const join = room(() => ms, ['a', 'b', 'c', 'd']);
+  const [owner, b, c, d] = ['a', 'b', 'c', 'd'].map(id => join(id).game);
+  owner.restart('duel');
+  ms = countdown + 500;
+  owner.fire([0, 0]);
+  b.fire([0.04, 0]);
+  c.fire([0.075, 0]);
+  d.fire([0.075, 0]);
+  ms = countdown + duelWindow;
+  owner.advance();
+  assert.deepEqual(b.duel.previous, [10, 6, 2, 2]);
+  assert.deepEqual(b.duel.lives, [3, 3, 2, 2]);
+  assert.equal(b.cutoff, 2);
+  join.remove('c', 'd');
+  ms = countdown + interval('duel') + 500;
+  owner.fire(bull(1));
+  b.fire(bull(1));
+  ms += duelWindow;
+  owner.advance();
+  assert.equal(b.cutoff, null);
+  assert.deepEqual(b.duel.lives, [3, 3, 0, 0]);
+});
+
+test('Knockout rejects duplicate players, inconsistent score arrays and mid-match roster swaps', () => {
+  const join = room(() => 0);
+  join('a');
+  const guest = join('b');
+  const duel = { players: ['a', 'b', 'c'], lives: [3, 3, 3], wave: 0,
+    rings: [null, null, null], previous: [null, null, null] };
+  const state = { type: 'poligon', op: 'state', round: 'test', mode: 'duel', time: 10,
+    seq: 0, holes: [], records: [], broken: -1, duel, stats: [] };
+  guest.receive('a', { ...state, duel: { ...duel, players: ['a', 'b', 'b'] } });
+  guest.receive('a', { ...state, duel: { ...duel, lives: [3, 3] } });
+  assert.equal(guest.game.mode, 'practice');
+  guest.receive('a', state);
+  assert.equal(guest.game.remaining, 3);
+  guest.receive('a', { ...state, op: 'verdict', seq: 1, duel: { ...duel, players: ['a', 'c', 'b'] } });
+  assert.equal(guest.game.seat('b'), 1);
 });
 
 test('a duel forfeit ends the contest and a rematch needs an active guest', () => {
