@@ -145,6 +145,27 @@ test('an unavailable GPU at startup cannot trap the loading screen', async (t) =
   await assert.rejects(start, /did not recover/);
 });
 
+test('a rejected graphics program stops startup before any invalid draw', async () => {
+  const program = {
+    isReady: () => true,
+    getUniforms() {
+      this.diagnostics = { runnable: false, programLog: 'D3D shader compilation failed' };
+    },
+  };
+  const renderer = { info: { programs: [program] } };
+  await assert.rejects(linkPrograms(renderer, new AbortController().signal), /shader/i);
+});
+
+test('ANGLE can report failed D3D retries in the program log even after a successful link', async () => {
+  const diagnostics = { runnable: true, programLog: 'Warning: D3D shader compilation failed with default flags. (ps_5_0)' };
+  const program = { isReady: () => true, getUniforms() {}, diagnostics };
+  const renderer = { info: { programs: [program] } };
+  const { signal } = new AbortController();
+  await linkPrograms(renderer, signal);
+  diagnostics.programLog += '\nWarning: D3D shader compilation failed with skip optimization flags. (ps_5_0)';
+  await assert.rejects(linkPrograms(renderer, signal), /shader/i);
+});
+
 test('a slow shader can finish but polling an unresponsive one cannot keep the room loading', async (t) => {
   const advance = clock(t);
   const shader = { isReady: () => true, getUniforms: () => advance(70_000) };

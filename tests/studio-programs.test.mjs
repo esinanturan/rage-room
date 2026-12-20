@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MeshStandardMaterial, ShaderLib } from 'three';
+import { Group, MeshStandardMaterial, ShaderLib } from 'three';
+import { apartmentLight } from '../src/render/daylight.js';
 import { studioMaterial } from '../src/render/studio.js';
 import { weaveShader } from '../src/textiles/weave.js';
 import { fractureShader } from '../src/materials/surfaces.js';
@@ -15,6 +16,20 @@ function compile(...flags) {
   for (const flag of flags) assert.equal(source.defines[flag], 1);
   return { key: [material.customProgramCacheKey(), material.defines], ...shader };
 }
+
+test('apartment D3D shaders use fixed sun taps and single-exit paint and core helpers', () => {
+  const shader = compile('SOFT_WEAVE');
+  apartmentLight(new Group(), [-2, 2, -4, 9, 3]).shade(shader);
+  const source = shader.fragmentShader;
+  assert.match(source, /textureLod\(directionalShadowMap\[0\],/);
+  assert.doesNotMatch(source, /dayShadow\(sampler|texture2DCompare\(directionalShadowMap/);
+  for (const name of ['readPaint', 'coreFace']) {
+    const first = source.indexOf(' ' + name + '(');
+    assert.ok(first >= 0);
+    const body = source.slice(first, source.indexOf('\n}', first));
+    assert.equal(body.match(/\breturn\b/g)?.length, 1, name);
+  }
+});
 
 test('studio shaders reuse a layout while keeping distinct finish values per draw', () => {
   const groups = [

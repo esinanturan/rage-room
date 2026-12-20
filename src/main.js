@@ -27,6 +27,8 @@ help.addEventListener('click', (event) => {
 
 const app = connectFree4Talk(window);
 const start = document.querySelector('#quick-play');
+const compatible = new URLSearchParams(location.search).get('compat') === '1';
+if (compatible) start.querySelector('span').textContent = 'Play (compat)';
 // Reuse one renderer and one set of Three programs from the returning
 // player's lobby through the first frame. Audio and input still need a click.
 let foyer, session, enter;
@@ -81,7 +83,9 @@ start.onclick = async (event) => {
   lockPointer(canvas);
   function backToMenu() {
     audio.setPaused(true);
-    history.replaceState({ sound: sound.getAttribute('aria-pressed') === 'true' }, '', location.href);
+    const url = new URL(location.href);
+    if (compatible) url.searchParams.delete('compat');
+    history.replaceState({ sound: sound.getAttribute('aria-pressed') === 'true' }, '', url);
     location.reload();
   }
   document.querySelector('#menu').onclick = backToMenu;
@@ -102,6 +106,22 @@ start.onclick = async (event) => {
     console.error('Could not load the apartment', error);
     const stage = loading.querySelector('.room-step')?.textContent ?? 'Opening room';
     loading.textContent = '';
+    if (/graphics|shader/i.test(error.message)) {
+      if (compatible) {
+        pause.fail('Graphics setup failed in compatibility mode. Check browser graphics acceleration and update your graphics driver.');
+        return;
+      }
+      const retry = document.querySelector('#graphics-retry');
+      retry.hidden = false;
+      retry.onclick = () => {
+        const url = new URL(location.href);
+        url.searchParams.set('compat', '1');
+        location.replace(url.href);
+      };
+      pause.fail('Graphics setup failed. Retry with simpler damage marks, then press Play.');
+      retry.focus();
+      return;
+    }
     const reason = /WebGL/i.test(error.message) ? 'WebGL 2 unavailable. Check browser graphics acceleration.'
       : /Loading game|Downloading|Reconnecting|Loading apartment/.test(stage)
         ? 'Download interrupted. Check your connection and try again.'

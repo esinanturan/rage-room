@@ -260,6 +260,7 @@ function shapeBlade(g, part) {
 }
 
 export async function loadApartment(colors, renderer, lifetime, cache, entered) {
+  const compatible = new URLSearchParams(location.search).get('compat') === '1';
   loadingStep('Downloading apartment layout…');
   const { pieces: source, lower, upper, eye, look, fov, studies, compression, assetBytes, texturePacks } = await roomAsset(
     url('flat.json'), async (response) => {
@@ -636,6 +637,7 @@ export async function loadApartment(colors, renderer, lifetime, cache, entered) 
   function material(source, shared, helpers, reflection = mirror) {
     const mat = studioMaterial(source, shared, helpers),
       base = mat.onBeforeCompile;
+    if (compatible) mat.defines.SIMPLE_DAMAGE = 1;
     mat.onBeforeCompile = (shader) => {
       base(shader);
       light.shade(shader);

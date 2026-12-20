@@ -219,23 +219,27 @@ export function windowField([left, right, back, front, ceiling]) {
 }
 
 const sunShader = `
-#ifdef USE_SHADOWMAP
+#if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+// This room has one sun. On ANGLE/D3D11 a sampler passed through a
+// helper can turn into a nonliteral resource index in the pixel shader.
+// The depth map has only level zero, even inside divergent loops.
+float sunDepth(vec2 uv){
+  return unpackRGBAToDepth(textureLod(directionalShadowMap[0],uv,0.));
+}
 // Orthographic light depth is linear. Estimate blocker separation in metres,
 // then widen a fixed disk of taps. A book still has a tight contact shadow.
-float dayShadow(sampler2D depths,vec2 size,float intensity,float bias,float radius,vec4 coord){
+float dayShadow(vec2 size,float intensity,float bias,float radius,vec4 coord){
   vec3 q=coord.xyz/coord.w;
   if(any(lessThan(q,vec3(0.)))||any(greaterThan(q,vec3(1.))))return 1.;
   q.z+=bias;
   vec2 metre=1./vec2(15.6,7.2);
   // A nearby shard takes precedence over a distant window bar. Only
   // search the four surrounding texels when the centre missed a blocker.
-  float gap=q.z-unpackRGBAToDepth(texture2D(depths,q.xy));
+  float gap=q.z-sunDepth(q.xy);
   if(gap<=0.){
     vec2 stepUV=metre*.045;
-    vec4 gaps=q.z-vec4(unpackRGBAToDepth(texture2D(depths,q.xy+stepUV)),
-      unpackRGBAToDepth(texture2D(depths,q.xy-stepUV)),
-      unpackRGBAToDepth(texture2D(depths,q.xy+vec2(stepUV.x,-stepUV.y))),
-      unpackRGBAToDepth(texture2D(depths,q.xy+vec2(-stepUV.x,stepUV.y))));
+    vec4 gaps=q.z-vec4(sunDepth(q.xy+stepUV),sunDepth(q.xy-stepUV),
+      sunDepth(q.xy+vec2(stepUV.x,-stepUV.y)),sunDepth(q.xy+vec2(-stepUV.x,stepUV.y)));
     vec4 occluders=step(vec4(.00001),gaps);
     gap=dot(max(gaps,vec4(0.)),occluders)/max(1.,dot(occluders,vec4(1.)));
   }
@@ -249,7 +253,7 @@ float dayShadow(sampler2D depths,vec2 size,float intensity,float bias,float radi
   float receiver=q.z-min(.002,gap*.00065);
   for(int i=0;i<8;i++){
     vec2 d=dir*sqrt((float(i)+.5)/8.)*disk;
-    total+=texture2DCompare(depths,q.xy+d,receiver)+texture2DCompare(depths,q.xy-d,receiver);
+    total+=step(receiver,sunDepth(q.xy+d))+step(receiver,sunDepth(q.xy-d));
     dir=mat2(.382683,.923880,-.923880,.382683)*dir;
   }
   return mix(1.,total/16.,intensity);
@@ -298,8 +302,8 @@ const direct = T.ShaderChunk.lights_fragment_begin
   // A back-facing receiver has zero direct irradiance. Do not search the
   // blocker map or integrate a penumbra for that zero contribution.
   .replace(
-    'receiveShadow ) ? getShadow( directionalShadowMap',
-    'receiveShadow && dot(geometryNormal,directLight.direction)>0. ) ? dayShadow( directionalShadowMap',
+    'receiveShadow ) ? getShadow( directionalShadowMap[ i ],',
+    'receiveShadow && dot(geometryNormal,directLight.direction)>0. ) ? dayShadow(',
   )
   .replace(
     'RectAreaLight rectAreaLight;',
@@ -449,7 +453,7 @@ const finish = `
       for(int s=0;s<6;s++){
         vec3 q=eye+ray*((float(s)+offset)/6.);
         if(all(greaterThan(q,vec3(0.)))&&all(lessThan(q,vec3(1.))))
-          shaft+=texture2DCompare(directionalShadowMap[0],q.xy,q.z);
+          shaft+=step(q.z,sunDepth(q.xy));
       }
       outgoingLight+=vec3(1.,.82,.59)*(.00048*path*shaft);
     #endif

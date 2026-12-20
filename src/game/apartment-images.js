@@ -162,12 +162,21 @@ export async function linkPrograms(renderer, signal, progress) {
   let start = performance.now(), linked = 0;
   const count = renderer.info.programs.length;
   for (const program of renderer.info.programs) {
+    signal.throwIfAborted();
     while (!program.isReady() || performance.now() - start > 16) {
       await new Promise((resolve) => setTimeout(resolve, 8));
       signal.throwIfAborted();
       start = performance.now();
     }
     program.getUniforms();
+    // Three r170 reflects uniforms even when the driver has rejected the
+    // program. Never submit that program to the warm-up or the first frame.
+    const diagnostics = program.diagnostics;
+    // ANGLE can link first and defer compilation of another pixel format
+    // until draw. A default-flags warning alone can recover on retry.
+    if (diagnostics?.runnable === false ||
+      diagnostics?.programLog?.includes('D3D shader compilation failed with skip optimization flags'))
+      throw new Error('Graphics shader failed to compile');
     progress?.();
     if (progress && ++linked % 4 === 0) loadingStep('Preparing materials', linked + ' / ' + count + ' shaders', linked / count);
   }

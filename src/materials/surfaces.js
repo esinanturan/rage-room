@@ -521,6 +521,10 @@ void apartmentFinish(float kind,float code,float piece,float outside,float wear,
 }
 #endif
 vec3 coreFace(vec3 p,float kind,float axis,bool assembly,out float relief){
+  // Keep colour and height defined across every branch when
+  // the D3D compiler inlines this function into the strike loop.
+  vec3 colour=vec3(0.);
+  relief=0.;
   vec3 v=axis==1.?p.yxz:axis==2.?p.zyx:p;
   vec2 q=vec2(v.x+.36*v.z,v.y+.67*v.z);
   float grain=grit(floor(q*690.));
@@ -529,39 +533,40 @@ vec3 coreFace(vec3 p,float kind,float axis,bool assembly,out float relief){
     // size are resolved once the footprint and orientation of this face are known.
     float stripe=pulp(vec2(v.x*9.,length(v.yz-vec2(.19,.09))*97.));
     relief=.29*stripe;
-    return mix(vec3(.33,.139,.046),vec3(.84,.522,.244),stripe);
-  }
-  if(kind==MAT_FABRIC){
+    colour=mix(vec3(.33,.139,.046),vec3(.84,.522,.244),stripe);
+  }else if(kind==MAT_FABRIC){
     if(assembly){
       vec2 threads=abs(fract(q*385.)-.5);
       float yarn=smoothstep(.24,.49,max(threads.x,threads.y));
       relief=.18*yarn+.06*grain;
-      return vec3(.009,.011,.014)+vec3(.057,.052,.048)*yarn*(.53+grain);
-    }
-    if(axis==3.){
+      colour=vec3(.009,.011,.014)+vec3(.057,.052,.048)*yarn*(.53+grain);
+    }else if(axis==3.){
       float tuft=pulp(q*43.+pulp(q*17.));
       float strand=pulp(q*vec2(81.,592.)+tuft*5.);
       relief=.51*tuft+.17*strand+.16*grain;
-      return mix(vec3(.31,.29,.275),vec3(.98,.95,.9),smoothstep(.14,.84,tuft))*(.67+.37*strand+.21*grain);
+      colour=mix(vec3(.31,.29,.275),vec3(.98,.95,.9),smoothstep(.14,.84,tuft))*(.67+.37*strand+.21*grain);
+    }else{
+      float cell=pulp(q*182.);
+      float pore=1.-smoothstep(.12,.29,cell+grain*.09);
+      float cloud=pulp(q*35.);
+      relief=.42*cell+grain*.23-.52*pore;
+      colour=mix(vec3(.61,.354,.112),vec3(.98,.87,.65),cloud)*(.62+grain*.38+.2*cell-.52*pore);
     }
-    float cell=pulp(q*182.);
-    float pore=1.-smoothstep(.12,.29,cell+grain*.09);
-    float cloud=pulp(q*35.);
-    relief=.42*cell+grain*.23-.52*pore;
-    return mix(vec3(.61,.354,.112),vec3(.98,.87,.65),cloud)*(.62+grain*.38+.2*cell-.52*pore);
-  }
-  if(kind==MAT_PAPER){
+  }else if(kind==MAT_PAPER){
     float page=fract(q.y*475.+pulp(q*11.)*.6);
-    relief=.2*page;return vec3(.83,.765,.61)*(.6+.4*page);
-  }
-  if(kind==MAT_CERAMIC){relief=.23*grain;return vec3(.72,.545,.375)*(.63+.42*grain);}
-  if(kind==MAT_METAL){
+    relief=.2*page;colour=vec3(.83,.765,.61)*(.6+.4*page);
+  }else if(kind==MAT_CERAMIC){
+    relief=.23*grain;colour=vec3(.72,.545,.375)*(.63+.42*grain);
+  }else if(kind==MAT_METAL){
     float shear=pulp(q*vec2(48.,365.));relief=shear*.21+grain*.11;
-    return vec3(.46,.493,.526)*(.37+shear*.7+grain*.42);
+    colour=vec3(.46,.493,.526)*(.37+shear*.7+grain*.42);
+  }else if(kind==MAT_GLASS){
+    relief=.04*grain;colour=vec3(.31,.49,.47)*(.8+.24*grain);
+  }else{
+    float laminate=pulp(q*vec2(12.,98.));relief=.13*laminate;
+    colour=mix(vec3(.009,.012,.017),vec3(.052,.059,.071),laminate);
   }
-  if(kind==MAT_GLASS){relief=.04*grain;return vec3(.31,.49,.47)*(.8+.24*grain);}
-  float laminate=pulp(q*vec2(12.,98.));relief=.13*laminate;
-  return mix(vec3(.009,.012,.017),vec3(.052,.059,.071),laminate);
+  return colour;
 }
 // A side or newly exposed face has no photo pixel. Follow just this part's marks in strike order.
 vec4 strikeTexel(int address){
@@ -811,6 +816,27 @@ ${gridLoop}
       }
       continue;
     }
+    #endif
+    #ifdef SIMPLE_DAMAGE
+    // Keep the same strike list, paint, hit positions and blade direction.
+    // Avoid inlining all the material-specific finishes in a varying loop
+    // on drivers that reject the full damage program.
+    bool tool=axis==5.||axis==6.||axis>=10.;
+    if(abs(dot(delta,n))>(tool?.006:mark.w*.35))continue;
+    float distanceToHit=length(q);
+    if(axis==6.||axis==10.||axis==11.){
+      vec2 dir=vec2(cos(k),sin(k));
+      float across=dot(q,vec2(-dir.y,dir.x));
+      if(axis==10.)across=abs(across)-.135;
+      float width=axis==6.?.009:axis==11.?.006:.004;
+      distanceToHit=length(vec2(dot(q,dir),across*mark.w/width));
+    }
+    float amount=1.-smoothstep(.36,1.+min(.25,pixel/mark.w),distanceToHit);
+    c=mix(c,tool?vec3(.019,.010,.006):c*.32,amount);
+    relief-=amount;wear=max(wear,amount);paintCover*=1.-amount;
+    sideCoverage+=amount*(1.-sideCoverage);
+    #else
+    #ifdef APARTMENT
     #ifdef CITRUS
       // The fine score stays on the skin. Do not project a plastic kerf
       // over the newly exposed flesh on either side of the blade.
@@ -951,10 +977,10 @@ ${gridLoop}
     float rough=pulp(q*vec2(24.,6.));
     float distanceToPlane=abs(dot(delta,n))/mark.w;
     float d=length(vec2((q.x+q.y*.32)*3.2,q.y))+.22*rough;
-    float a;
+    float a=0.;
     if(k==MAT_GLASS){
       #ifdef CLEAR_GLASS
-        float ridge;
+        float ridge=0.;
         float seed=fract(dot(mark.xyz,vec3(37.,93.,51.)))*113.;
         a=glassWeb(q,max(.0001,pixel/mark.w),seed,ridge);
         a*=1.-smoothstep(.03,.12,distanceToPlane);
@@ -1057,7 +1083,7 @@ ${gridLoop}
     }
     a=(1.-smoothstep(.68,1.,d))*(1.-smoothstep(.045,.2,distanceToPlane));
     if(a<=0.)continue;
-    float h;vec3 inside=coreFace(restPoint,k,k==MAT_FABRIC?grainAxis(code):axis,code>=64.,h);
+    float h=0.;vec3 inside=coreFace(restPoint,k,k==MAT_FABRIC?grainAxis(code):axis,code>=64.,h);
     if(code>=128.)inside=vec3(.72,.78,.81);
     float deep=smoothstep(.43,.73,d);
     if(k==MAT_FABRIC){
@@ -1087,6 +1113,7 @@ ${gridLoop}
     sideCoverage+=a*(1.-sideCoverage);
     c=mix(c,face,a);
     relief=mix(relief,h-.38-deep*1.16,a);wear=max(a,wear);surface=k;
+    #endif
   }
   return c;
 }`;

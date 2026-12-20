@@ -137,7 +137,7 @@ const armLights = T.ShaderChunk.lights_fragment_begin.replace(
     vec2 texel=.72/vec2(textureSize(roomSun,0));
     for(int j=0;j<4;j++){
       vec2 stepUV=texel*vec2(j<2?-1.:1.,j==0||j==2?-1.:1.);
-      beam+=.25*step(q.z-.0001,unpackRGBAToDepth(texture2D(roomSun,q.xy+stepUV)));
+      beam+=.25*step(q.z-.0001,unpackRGBAToDepth(textureLod(roomSun,q.xy+stepUV,0.)));
     }
   }
   directLight.color*=.05+.95*beam;`,

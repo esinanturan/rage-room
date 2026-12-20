@@ -151,6 +151,7 @@ ivec3 paintPage(int index){
   return ivec3((index%columns)*${pitch},(row%columns)*${pitch},row/columns);
 }
 vec4 readPaint(int index,vec2 uv,bool wall){
+  vec4 paint=vec4(0.);
   vec2 pixel=clamp(uv*64.,vec2(.5),vec2(63.5));
   if(wall){
     // Pick the page containing the lower texel of the bilinear footprint.
@@ -160,11 +161,13 @@ vec4 readPaint(int index,vec2 uv,bool wall){
     ivec3 address=paintPage(index/256)+ivec3(at%${pitch},at/${pitch},0);
     ivec3 id=ivec3(texelFetch(sprayPaint,address,0).rgb*255.+.5);
     index=id.x+id.y*256+id.z*65536-1;
-    if(index<0)return vec4(0.);
     pixel=lower-vec2(cell)*64.+.5;
   }
-  ivec3 page=paintPage(index);
-  vec2 st=(vec2(page.xy)+pixel)/vec2(textureSize(sprayPaint,0).xy);
-  return textureLod(sprayPaint,vec3(st,float(page.z)),0.);
+  if(index>=0){
+    ivec3 page=paintPage(index);
+    vec2 st=(vec2(page.xy)+pixel)/vec2(textureSize(sprayPaint,0).xy);
+    paint=textureLod(sprayPaint,vec3(st,float(page.z)),0.);
+  }
+  return paint;
 }
 `;

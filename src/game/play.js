@@ -1002,6 +1002,7 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
     variants.add(film, new T.Mesh(crack, crackMaterial()));
     room.devices.prime(variants, crack);
     room.textiles.prime(variants, crack);
+    const previousShaderError = renderer.debug.onShaderError;
     try {
       // Link while the image decoders run. Only reflect uniforms once the
       // final upload has completed, never from a lost context's program list.
@@ -1014,6 +1015,14 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
       loadingStep('Preparing materials…');
       await linkPrograms(renderer, signal, progress);
       signal.throwIfAborted();
+      // The probe, mirror and effects can request new shader variants
+      // during their first draw, after the precompiled list was checked.
+      renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
+        if (gl.isContextLost()) return;
+        console.error('Graphics shader failed', gl.getProgramInfoLog(program),
+          gl.getShaderInfoLog(vertex), gl.getShaderInfoLog(fragment));
+        throw new Error('Graphics shader failed to link');
+      };
       await buildStep('Lighting the room…', 'The first frame can take longer on this device.');
       signal.throwIfAborted();
       render(Infinity);
@@ -1027,6 +1036,7 @@ export async function play(data, { qa, audio, pause, app, renderer }) {
       progress();
       await finishDraw(renderer, signal);
     } finally {
+      renderer.debug.onShaderError = previousShaderError;
       film.material.uniforms.film.value.dispose();
       film.geometry.dispose();
       crack.dispose();
