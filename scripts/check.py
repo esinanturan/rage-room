@@ -63,13 +63,13 @@ def validate(site):
         if cold:
             # One independent deflate stream per brick or consecutive run of fragments.
             if 'block' in piece:
-                offset, count = piece['block']
+                offset, count, encoded = piece['block']
                 require(count > 0 and offset == (sum(blocks[-1][:2]) if blocks else 0), 'Invalid block offset')
-                blocks.append([offset, count, 0])
+                blocks.append([offset, count, 0, encoded])
             require(blocks and ('block' in piece or piece['shard']), 'Missing compressed block')
             blocks[-1][2] += size
         else:
-            require(piece['offset'] == length, 'Unexpected mesh offset')
+            require(piece.get('planes') and piece['offset'] == length, 'Unexpected mesh layout')
         chunks[filename] = length + size, blocks
     require(chunks, 'Empty apartment')
     for filename, (length, blocks) in chunks.items():
@@ -78,15 +78,41 @@ def validate(site):
         require(len(matches) == 1 and 0 < length <= 22_000_000, f'Invalid apartment chunk: {filename}')
         if blocks:
             with (site / matches[0]).open('rb') as mesh:
-                for offset, count, expected in blocks:
+                for offset, count, raw, expected in blocks:
+                    # Each input word uses one tag plus zero or four literal bytes.
+                    tags = raw // 4
+                    require(tags <= expected <= tags + raw and (expected - tags) % 4 == 0,
+                            'Invalid fracture stream length')
                     stream = zlib.decompressobj()
                     data = stream.decompress(mesh.read(count), expected + 1)
                     require(stream.eof and not stream.unused_data and len(data) == expected and
+                            data[:tags].count(0) * 4 == expected - tags and
                             mesh.tell() == offset + count, f'Invalid block in {filename} at {offset}')
                 require(not mesh.read(1), f'Trailing data in {filename}')
         else:
             with gzip.open(site / matches[0], 'rb') as mesh:
                 require(len(mesh.read(length + 1)) == length, f'Invalid apartment chunk length: {filename}')
+        required.update(matches)
+    textures = {}
+    for key, (filename, start, end) in manifest['texturePacks'].items():
+        require(re.fullmatch(r'(?:512/|768/)?[\w-]+\.webp', key, re.ASCII), 'Invalid texture name')
+        require(re.fullmatch(r'tex-[\w-]+\.bin', filename, re.ASCII), 'Invalid texture pack')
+        textures.setdefault(filename, []).append((start, end))
+    require(textures, 'Missing textures')
+    for filename, slices in textures.items():
+        stem = Path(filename).stem
+        matches = [name for name in sizes if re.fullmatch(rf'assets/{stem}-[\w-]{{8}}\.bin', name, re.ASCII)]
+        require(len(matches) == 1 and sizes[matches[0]] == manifest['assetBytes'][filename],
+                f'Invalid texture pack size: {filename}')
+        data = (site / matches[0]).read_bytes()
+        offset = 0
+        for start, end in sorted(slices):
+            require(start == offset and end <= len(data) and data[start:start + 4] == b'RIFF' and
+                    data[start + 8:start + 12] == b'WEBP' and
+                    int.from_bytes(data[start + 4:start + 8], 'little') + 8 == end - start,
+                    f'Invalid WebP in {filename}')
+            offset = end
+        require(offset == len(data), f'Trailing bytes in {filename}')
         required.update(matches)
     movies = [p for p in sizes if p.endswith('.webm')]
     require(len(movies) == 1 and re.fullmatch(r'assets/flight-[\w-]{8}\.webm', movies[0], re.ASCII) and

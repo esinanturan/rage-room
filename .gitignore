@@ -44,6 +44,7 @@
 !/scripts/free4talk.py
 !/scripts/check.py
 !/scripts/prepare.mjs
+!/scripts/mesh-codec.mjs
 
 .env*
 *.key

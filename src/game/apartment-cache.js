@@ -9,7 +9,7 @@ export async function apartmentCache(layout, page = location.href) {
   if (!immutable(layout)) return;
 
   // Storage is optional in embedded and private windows. One stuck operation
-  // disables further work instead of adding a timeout for each of 196 files.
+  // disables further work instead of adding a timeout for every file.
   let enabled = true, writable = true;
   async function attempt(work) {
     if (!enabled) return;

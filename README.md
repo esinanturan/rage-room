@@ -6,7 +6,7 @@
 
 Pick up the spray can to switch from drill to West Coast hip-hop. Spray a line across the desk and the mug. Hit the mug with the axe and watch the paint go with the pieces. Undo the hit, switch to the chainsaw and cut through the desk instead.
 
-Rage Room is a first-person physics sandbox in a furnished apartment. It runs in your browser with Three.js and Rapier. No account, installation or API key required. Use a recent browser with WebGL 2 and WebAssembly. The menu plays a 3.6 MB tour of the painted apartment. With reduced motion enabled, it loads a still image instead. If the browser blocks the intro, click the speaker to enable sound. Starting the game loads about 125 MB of game data. Radio tracks load on demand.
+Rage Room is a first-person physics sandbox in a furnished apartment. It runs in your browser with Three.js and Rapier. No account, installation or API key required. Use a recent browser with WebGL 2 and WebAssembly. The menu plays a 3.6 MB tour of the painted apartment. With reduced motion enabled, it loads a still image instead. If the browser blocks the intro, click the speaker to enable sound. The Free4Talk build downloads about 76 MB of apartment meshes and textures on Auto with more than 4 GB of reported memory, plus the engine, layout and audio. Radio tracks load on demand.
 
 ## Controls
 
@@ -54,6 +54,8 @@ The FPS counter starts enabled. It shows the actual render rate and the current 
 Medium and High switch from multisampling to a lighter edge filter while debris is moving after an impact. This keeps the preset resolution and lighting, though some edges can look sharper or more jagged. Ultra High keeps multisampling throughout. XLow skips screen-space contact shading, reflections, glow and motion blur. The mirror, collision geometry, physics and multiplayer interactions stay active in every mode.
 
 On Free4Talk Pages the game chooses surface textures when you press **Play**. XLow and Low use maps up to 512 pixels wide or tall, Medium uses up to 768, and High and Ultra High keep the originals. Auto uses 512 when the browser reports 4 GB of memory or less and 768 otherwise. Changing graphics mid-round adjusts rendering immediately. Exit and press Play again to change texture detail.
+
+The Pages build compresses geometry losslessly. It stores intact surfaces as differences between neighbouring 32-bit values and uses short references for repeated values in bricks and shards. Each fracture block stays independently readable. WebP files are grouped into packs of up to 2 MB by graphics tier. Auto on most devices and Medium load 34 packs (76.1 MB), XLow and Low load 24 (59.4 MB), and High and Ultra High load 46 (91.5 MB). These figures exclude the layout, engine, menu and audio.
 
 The game saves the apartment layout, compressed meshes and selected textures in browser Cache Storage when available. On repeat visits it checks each file's versioned URL, reuses unchanged files and downloads missing ones. Pause to see the Play-to-ready time and how many files came from this cache. Clearing site data, switching browsers or closing a private session can mean a fresh download. Storage restrictions never prevent play.
 

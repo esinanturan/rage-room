@@ -12,12 +12,12 @@ import { preset, textureSize } from './quality.js';
 import { readPackedGeometry, cutCache } from './packed-geometry.js';
 
 // Load the mesh and texture URLs only after the player enters the apartment.
-const urls = import.meta.glob(['../../content/apartment/*.webp', '../../packed/{flat.json,*.bin}', '../../packed/{512,768}/T*.webp'], {
+const urls = import.meta.glob('../../packed/{flat.json,*.bin}', {
   eager: true,
   query: '?url',
   import: 'default',
 });
-const url = (name) => urls['../../packed/' + name] ?? urls['../../content/apartment/' + name];
+const url = (name) => urls['../../packed/' + name];
 // Five curled sepals grow out of the same little socket as the stalk.
 // Fold the skirt of a closed profile, leaving the two stem rings round.
 function shapeCalyx(g, seed) {
@@ -261,10 +261,10 @@ function shapeBlade(g, part) {
 
 export async function loadApartment(colors, renderer, lifetime, cache, entered) {
   loadingStep('Downloading apartment layout…');
-  const { pieces: source, lower, upper, eye, look, fov, studies, compression, assetBytes } = await roomAsset(
+  const { pieces: source, lower, upper, eye, look, fov, studies, compression, assetBytes, texturePacks } = await roomAsset(
     url('flat.json'), async (response) => {
       const data = await response.json();
-      if (!Array.isArray(data.pieces) || !data.assetBytes) throw new TypeError('Invalid apartment layout');
+      if (!Array.isArray(data.pieces) || !data.assetBytes || !data.texturePacks) throw new TypeError('Invalid apartment layout');
       return data;
     }, lifetime, null, { cache, enter: entered },
   );
@@ -272,20 +272,15 @@ export async function loadApartment(colors, renderer, lifetime, cache, entered) 
     normals = new Set(),
     files = new Set(),
     scenery = [];
-  const workwear = 'workwear.webp', patina = 'patina.webp', relief = 'contact-relief.webp', grain = 'grain.webp';
+  const patina = 'patina.webp', relief = 'contact-relief.webp', grain = 'grain.webp';
   textures.set(grain, T.NoColorSpace);
   textures.set(patina, T.NoColorSpace);
   textures.set(relief, T.NoColorSpace);
   for (const p of source) {
     files.add(p.file);
     if (p.shard) continue;
-    if (p.role === 'arm' && /_(Leather|Suede|Sweatshirt|Rib)$/.test(p.name)) {
-      p.texture = workwear;
-      p.relief = null;
-      textures.set(workwear, T.NoColorSpace);
-      continue;
-    }
-    if (p.texture) textures.set(p.texture, T.SRGBColorSpace);
+    // Workwear stores packed material channels, not display colours.
+    if (p.texture) textures.set(p.texture, p.texture === 'workwear.webp' ? T.NoColorSpace : T.SRGBColorSpace);
     if (typeof p.relief === 'string' && p.relief) {
       textures.set(p.relief, T.NoColorSpace);
       normals.add(p.relief);
@@ -306,11 +301,11 @@ export async function loadApartment(colors, renderer, lifetime, cache, entered) 
   const light = apartmentLight(rig, layout.box);
   const batch = new AbortController();
   let limit, groups, mirror;
-  function textureKey(name) {
+  function texturePack(name) {
     const variant = limit + '/' + name;
-    return assetBytes[variant] ? variant : name;
+    return texturePacks[variant] ?? texturePacks[name];
   }
-  const images = apartmentImages(textures, (name) => url(textureKey(name)), normals);
+  const images = apartmentImages(textures, texturePack, normals);
   let warming, meter;
   function warm() {
     warming = warmApartment({
@@ -329,7 +324,8 @@ export async function loadApartment(colors, renderer, lifetime, cache, entered) 
   await entered;
   limit = textureSize(document.querySelector('#quality').value, navigator.deviceMemory);
   cache?.prune(new Set(Object.values(urls)));
-  const keys = [...files, ...Array.from(textures.keys(), textureKey)];
+  for (const name of textures.keys()) files.add(texturePack(name)[0]);
+  const keys = [...files];
   const sizes = new Map(keys.map((key) => [url(key), assetBytes[key]]));
   const total = keys.reduce((sum, key) => sum + assetBytes[key], 0);
   meter = roomDownloads(total, keys.length, batch.signal, cache, sizes);
@@ -342,7 +338,7 @@ export async function loadApartment(colors, renderer, lifetime, cache, entered) 
   try {
     const transfers = Promise.all([
       readPackedGeometry(source, readMesh, (p) => p.profile === 'exterior' && Object.hasOwn(radiance, p.role)),
-      images.fetch(meter.download),
+      images.fetch((file, consume) => meter.download(url(file), consume)),
     ]);
     if (!inLobby) warm();
     meter.preparingGraphics(!!warming);

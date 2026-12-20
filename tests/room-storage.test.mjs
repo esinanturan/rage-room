@@ -4,10 +4,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { encodeSurface, encodeBlock } from '../scripts/mesh-codec.mjs';
+import { decodeBlock } from '../src/game/mesh-codec.js';
 import { prepareApartment } from '../scripts/prepare.mjs';
-import { gunzipSync, inflateSync } from 'node:zlib';
+import { gunzipSync } from 'node:zlib';
 import * as T from 'three';
-import { packRigidSurfaces, readPackedGeometry } from '../src/game/packed-geometry.js';
+import { openBlock, packRigidSurfaces, readPackedGeometry } from '../src/game/packed-geometry.js';
 import { fracturePiece } from '../src/physics/breakup.js';
 
 async function loadPair() {
@@ -38,6 +40,34 @@ test('the unlit street retains full precision UVs, silhouette and triangle order
   }
 });
 
+test('byte planes retain large indices, signed zero and UV bits when skipping skyline normals', async () => {
+  const entry = { vertices: 65537, indices: 3, offset: 0, file: 'sky', planes: true };
+  const data = Buffer.alloc(32 * entry.vertices + 12);
+  const words = new Uint32Array(data.buffer, data.byteOffset, data.length / 4);
+  words.set([0x80000000, 1, 0xc0000000, 9, 8, 7, 0x3fffffff, 0x40000000]);
+  words.set([65536, 0, 65535], words.length - 3);
+  const bytes = encodeSurface(data, entry);
+  await readPackedGeometry([entry], () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length), () => true);
+  const { attributes, index } = entry.geometry;
+  assert.equal(attributes.normal, undefined);
+  assert.deepEqual([...new Uint32Array(attributes.position.array.buffer, 0, 5)], [0x80000000, 1, 0xc0000000, 0x3fffffff, 0x40000000]);
+  assert.deepEqual([...index.array], [65536, 0, 65535]);
+});
+
+test('short references and full literals round-trip together across a multi-shard block', () => {
+  const row = { vertices: 258, indices: 3 };
+  const bytes = Buffer.alloc(2 * (row.vertices * 32 + 12));
+  const words = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4);
+  words[0] = words[255 * 8] = 0x80000000;
+  words[1] = words[256 * 8 + 1] = 0x12345678;
+  words.set([257, 256, 0], 258 * 8);
+  const rows = [null, row, row];
+  const coded = encodeBlock(bytes, rows, 1);
+  assert.deepEqual(Buffer.from(decodeBlock(coded, bytes.length, rows, 1)), bytes);
+  coded[0] = 1;
+  assert.throws(() => decodeBlock(coded, bytes.length, rows, 1), /Invalid vertex reference/);
+});
+
 const archive = new URL('../content/apartment/flat.json', import.meta.url);
 const packed = { skip: !existsSync(archive) && 'apartment not installed' };
 let dir, prepared;
@@ -55,6 +85,19 @@ function buffer(file, sealed) {
   const bytes = sealed ? data : gunzipSync(data);
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 }
+
+test('the prepared texture packs preserve every original WebP and omit replaced arm maps', packed, () => {
+  const { texturePacks, assetBytes } = JSON.parse(readFileSync(prepared));
+  const files = new Map();
+  for (const [key, [file, start, end]] of Object.entries(texturePacks)) {
+    if (!files.has(file)) files.set(file, readFileSync(new URL(file, prepared)));
+    const bytes = files.get(file);
+    assert.equal(bytes.length, assetBytes[file]);
+    assert.ok(bytes.subarray(start, end).equals(readFileSync(new URL(key, archive))), key);
+  }
+  assert.ok(texturePacks['workwear.webp']);
+  assert.ok(!texturePacks['TGearLeather.webp']);
+});
 
 test('a first ray through plaster hits the original textured brick and the opened mesh is writable', packed, async () => {
   const { pieces } = JSON.parse(readFileSync(prepared));
@@ -100,7 +143,7 @@ test('the prepared room keeps every triangle, shard parent and UV byte across ar
         assert.equal(row.parent, raw[p.parentShard]?.ordinal);
         if (lastRun !== row.run) {
           lastRun = row.run;
-          cuts = inflateSync(lastRun.compressed);
+          cuts = Buffer.from(openBlock(lastRun, lastRun.compressed, groups.get(p.part).rows));
         }
         assert.ok(cuts.subarray(row.offset, row.offset + 32 * row.vertices + 4 * row.indices)
           .equals(data.subarray(p.offset, end)), p.name);

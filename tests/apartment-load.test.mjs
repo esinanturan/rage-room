@@ -169,8 +169,13 @@ test('a slow shader can finish but polling an unresponsive one cannot keep the r
 test('slow texture uploads remain bounded and can finish again offline', async (t) => {
   const advance = clock(t);
   const textures = new Map(Array.from({ length: 17 }, (_, i) => [i, 'srgb']));
-  const images = apartmentImages(textures, (n) => n);
-  await images.fetch(async (n) => new Blob([String(n)]));
+  const images = apartmentImages(textures, (n) => [0, n * 2, n * 2 + 2]);
+  let requests = 0;
+  await images.fetch(async () => {
+    requests++;
+    return new Blob([...textures.keys()].map((n) => String(n).padStart(2, '0')));
+  });
+  assert.equal(requests, 1);
   let live = 0, peak = 0;
   globalThis.createImageBitmap = async (blob) => {
     peak = Math.max(++live, peak);
@@ -239,7 +244,7 @@ test('a browser with VideoFrame but no working pixel copy can still upload relie
   document.createElement = () => ({ getContext: () => ({
     drawImage() {}, getImageData: () => ({ data: Uint8Array.of(92, 107, 240, 255) }),
   }) });
-  const images = apartmentImages(new Map([['relief', '']]), (name) => name, new Set(['relief']));
+  const images = apartmentImages(new Map([['relief', '']]), (name) => [name, 0, 0], new Set(['relief']));
   await images.fetch(async () => new Blob());
   const channels = [];
   await images.upload({ initTexture(map) { channels.push(...map.image.data); } }, new AbortController().signal, () => {});
@@ -270,8 +275,8 @@ test('saved files survive a new iframe URL and a new release replaces only chang
   clock(t);
   const entries = new Map();
   storage(t, entries);
-  const mesh = fileUrl('flat1-ABCDEFGH.bin'), texture = fileUrl('wood-01234567.webp');
-  const updated = fileUrl('wood-01234568.webp');
+  const mesh = fileUrl('flat1-ABCDEFGH.bin'), texture = fileUrl('tex-full-01234567.bin');
+  const updated = fileUrl('tex-full-01234568.bin');
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url) => {
     requests.push(url);

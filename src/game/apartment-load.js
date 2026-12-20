@@ -161,7 +161,7 @@ export async function roomAsset(url, consume, batch, update, { cache, size, hit,
         const save = cache?.canSave(url) && response.status === 200 && !response.redirected;
         // Textures already return a Blob. Only retain stream chunks for the
         // layout and meshes, which are parsed or inflated during transfer.
-        const chunks = save && !url.endsWith('.webp') ? [] : null;
+        const chunks = save && !url.includes('/tex-') && !url.endsWith('.webp') ? [] : null;
         const body = response.body.pipeThrough(new TransformStream({
           transform(chunk, output) {
             timer.touch();

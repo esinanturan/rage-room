@@ -1,30 +1,41 @@
 import * as T from 'three';
+import { decodeBlock, decodeSurface } from './mesh-codec.js';
 import { unzlibSync } from 'three/addons/libs/fflate.module.js';
 
 // Detach both streams from the pack. A single surviving vertex view would
 // otherwise retain the old 32-bit indices and every other mesh in the file.
-function geometry(data, offset, vertices, indices, unlit = false) {
+function geometry(data, offset, vertices, indices, unlit = false, planes = false) {
   const g = new T.BufferGeometry();
-  const input = new Float32Array(data, offset, vertices * 8);
-  const stream = new T.InterleavedBuffer(unlit ? new Float32Array(vertices * 5) : input.slice(), unlit ? 5 : 8);
+  const stride = unlit ? 5 : 8;
+  const stream = new T.InterleavedBuffer(new Float32Array(vertices * stride), stride);
+  let src;
+  if (planes) {
+    src = vertices <= 65535 ? new Uint16Array(indices) : new Uint32Array(indices);
+    decodeSurface(new Uint8Array(data, offset, vertices * 32 + indices * 4), stream, src);
+  } else {
+    src = new Uint32Array(data, offset + vertices * 32, indices);
+    const input = new Float32Array(data, offset, vertices * 8);
+    if (!unlit) stream.array.set(input);
+    else {
+      for (let i = 0, j = 0; i < input.length; i += 8, j += 5) {
+        stream.array[j] = input[i];
+        stream.array[j + 1] = input[i + 1];
+        stream.array[j + 2] = input[i + 2];
+        stream.array[j + 3] = input[i + 6];
+        stream.array[j + 4] = input[i + 7];
+      }
+    }
+  }
   // The distant street and sky use unlit materials, never picking or shadows.
   // Keep the exact positions, UVs, triangle order and page boundaries.
-  if (unlit) {
-    const out = stream.array;
-    for (let i = 0, j = 0; i < input.length; i += 8, j += 5) {
-      out[j] = input[i];
-      out[j + 1] = input[i + 1];
-      out[j + 2] = input[i + 2];
-      out[j + 3] = input[i + 6];
-      out[j + 4] = input[i + 7];
-    }
-  } else g.setAttribute('normal', new T.InterleavedBufferAttribute(stream, 3, 3));
+  if (!unlit) g.setAttribute('normal', new T.InterleavedBufferAttribute(stream, 3, 3));
   g.setAttribute('position', new T.InterleavedBufferAttribute(stream, 3, 0));
   g.setAttribute('uv', new T.InterleavedBufferAttribute(stream, 2, unlit ? 3 : 6));
-  const src = new Uint32Array(data, offset + vertices * 32, indices);
   // WebGL2 reserves 65535 for primitive restart, even for triangles.
   const narrow = vertices <= 65535 || !src.some((i) => i >= 65535);
-  g.setIndex(new T.BufferAttribute(narrow ? new Uint16Array(src) : src.slice(), 1));
+  if (narrow && !(src instanceof Uint16Array)) src = new Uint16Array(src);
+  else if (!planes) src = src.slice();
+  g.setIndex(new T.BufferAttribute(src, 1));
   return g;
 }
 
@@ -52,7 +63,7 @@ export function meshInventory(source) {
     }
     let run = file.at(-1);
     if (!run?.length || run.part !== p.part || run.offset + run.length !== p.offset) {
-      run = { part: p.part, offset: p.offset, length: 0, first: ordinal, block: p.block };
+      run = { part: p.part, offset: p.offset, length: 0, first: ordinal, firstRow: group.rows.length, block: p.block };
       file.push(run);
     }
     const { vertices, indices } = p;
@@ -70,20 +81,29 @@ export function meshInventory(source) {
   return { files, groups };
 }
 
+// Blocks remain compressed until their first use. Original archives have
+// no third block field and use the original interleaved representation.
+export function openBlock(entry, compressed, rows) {
+  const length = entry.length ?? (32 * entry.vertices + 4 * entry.indices);
+  const encoded = entry.block?.[2];
+  const bytes = unzlibSync(compressed, { out: new Uint8Array(encoded ?? length) });
+  return encoded ? decodeBlock(bytes, length, rows, entry.firstRow) : bytes.buffer;
+}
+
 // The first exact ray, shadow or draw restores normal writable attributes.
 // Retain the same attributes, counts and bounds throughout the transition.
-function sealedBrick({ vertices, indices, bounds }, compressed) {
+function sealedBrick(entry, compressed) {
+  const { vertices, indices, bounds } = entry;
   const g = new T.BufferGeometry();
   const stream = new T.InterleavedBuffer(undefined, 8);
   const index = new T.BufferAttribute(undefined, 1);
   stream.count = vertices;
   index.count = indices;
   function open() {
-    const raw = new Uint8Array(32 * vertices + 4 * indices);
-    unzlibSync(compressed, { out: raw });
-    const faces = new Uint32Array(raw.buffer, 32 * vertices, indices);
+    const buffer = openBlock(entry, compressed, [entry]);
+    const faces = new Uint32Array(buffer, 32 * vertices, indices);
     const narrow = vertices <= 65535 || !faces.some((i) => i >= 65535);
-    Object.defineProperty(stream, 'array', { value: new Float32Array(raw.buffer, 0, 8 * vertices), writable: true });
+    Object.defineProperty(stream, 'array', { value: new Float32Array(buffer, 0, 8 * vertices), writable: true });
     Object.defineProperty(index, 'array', { value: narrow ? new Uint16Array(faces) : faces, writable: true });
     return this.array;
   }
@@ -106,14 +126,15 @@ export async function readPackedGeometry(source, read, unlit) {
       const data = await read(name, !!entries[0].block);
       for (const entry of entries) {
         if (entry.block) {
-          const block = new Uint8Array(data, ...entry.block);
+          const block = new Uint8Array(data, entry.block[0], entry.block[1]);
           if (entry.length) entry.compressed = block;
           else entry.geometry = sealedBrick(entry, block);
         } else if (entry.length) {
           // Also accept original, unprepared apartment archives.
           entry.compressed = await compress(new Uint8Array(data, entry.offset, entry.length));
         } else {
-          entry.geometry = geometry(data, entry.offset, entry.vertices, entry.indices, unlit?.(entry));
+          const { offset, vertices, indices, planes } = entry;
+          entry.geometry = geometry(data, offset, vertices, indices, unlit?.(entry), planes);
         }
       }
     }
@@ -155,7 +176,7 @@ function expand(group, index) {
   let current, data;
   for (const { run, offset, vertices, indices, parent } of group.rows) {
     if (run !== current) {
-      data = unzlibSync(run.compressed, { out: new Uint8Array(run.length) }).buffer;
+      data = openBlock(run, run.compressed, group.rows);
       current = run;
     }
     const g = geometry(data, offset, vertices, indices);

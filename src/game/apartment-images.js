@@ -37,7 +37,7 @@ function put(renderer, map, image) {
   }
 }
 
-export function apartmentImages(textures, url, normals = new Set()) {
+export function apartmentImages(textures, texturePack, normals = new Set()) {
   const entries = [], depth = new WeakMap();
   for (const [name, space] of textures) {
     // Without a native pixel-copy API, retain the original RGB upload.
@@ -66,8 +66,15 @@ export function apartmentImages(textures, url, normals = new Set()) {
   // Keep the original compressed bytes. Context recovery must also work offline,
   // after the browser has evicted the response or the site has been updated.
   function load(download) {
-    return visit(entries, 8, async (entry) => {
-      entry.blob = await download(url(entry.name), (response) => response.blob());
+    const packs = new Map();
+    for (const entry of entries) {
+      const [file, start, end] = texturePack(entry.name);
+      if (!packs.has(file)) packs.set(file, []);
+      packs.get(file).push({ entry, start, end });
+    }
+    return visit([...packs], 4, async ([file, maps]) => {
+      const blob = await download(file, (response) => response.blob());
+      for (const { entry, start, end } of maps) entry.blob = blob.slice(start, end, 'image/webp');
     });
   }
   function upload(renderer, signal, progress) {

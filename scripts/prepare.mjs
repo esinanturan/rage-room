@@ -1,8 +1,9 @@
 // Compile the read-only apartment into independently decodable blocks. Keep
 // the original manifest order: parentShard is an index, not a part number.
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deflateSync, gunzipSync, gzipSync } from 'node:zlib';
+import { encodeBlock, encodeSurface } from './mesh-codec.mjs';
 import { meshInventory } from '../src/game/packed-geometry.js';
 
 function bounds(bytes, vertices) {
@@ -36,17 +37,19 @@ export function prepareApartment(source, dest) {
         // have exact brick bounds before a single brick needs vertex storage.
         const first = entry.length ? pieces[entry.first] : entry;
         if (!entry.length) first.bounds = bounds(bytes, entry.vertices);
-        const block = deflateSync(bytes);
-        first.block = [cursor, block.length];
+        const encoded = encodeBlock(bytes, entry.length ? pieces : [entry], entry.first ?? 0);
+        const block = deflateSync(encoded, { level: 9 });
+        first.block = [cursor, block.length, encoded.length];
         cold.push(block);
         cursor += block.length;
       } else {
         entry.offset = offset;
-        warm.push(bytes);
+        entry.planes = true;
+        warm.push(encodeSurface(bytes, entry));
         offset += bytes.length;
       }
     }
-    if (warm.length) writeFileSync(join(dest, file), gzipSync(Buffer.concat(warm, offset)));
+    if (warm.length) writeFileSync(join(dest, file), gzipSync(Buffer.concat(warm, offset), { level: 9 }));
     if (cold.length) writeFileSync(join(dest, 'cold-' + file), Buffer.concat(cold, cursor));
   }
   flat.pieces = pieces.map((p) => {
@@ -63,12 +66,55 @@ export function prepareApartment(source, dest) {
   const sizes = {};
   flat.assetBytes = sizes;
   for (const file of new Set(flat.pieces.map((p) => p.file))) sizes[file] = statSync(join(dest, file)).size;
-  for (const name of readdirSync(source).filter((name) => name.endsWith('.webp'))) {
-    sizes[name] = statSync(join(source, name)).size;
-    for (const limit of [512, 768]) {
-      const key = limit + '/' + name;
-      if (existsSync(join(dest, key))) sizes[key] = statSync(join(dest, key)).size;
-    }
-  }
+  flat.texturePacks = packTextures(flat.pieces, source, dest, sizes);
   writeFileSync(join(dest, 'flat.json'), JSON.stringify(flat));
+}
+
+// Group only maps used by the same set of tiers. When changing quality the
+// browser can keep shared packs without downloading higher-resolution maps.
+function packTextures(pieces, source, dest, sizes) {
+  const names = new Set(['grain.webp', 'patina.webp', 'contact-relief.webp']);
+  for (const p of pieces) {
+    if (p.shard) continue;
+    if (p.role === 'arm' && /_(Leather|Suede|Sweatshirt|Rib)$/.test(p.name)) {
+      p.texture = 'workwear.webp';
+      p.relief = null;
+    }
+    if (p.texture) names.add(p.texture);
+    if (p.relief && typeof p.relief === 'string') names.add(p.relief);
+  }
+  const groups = new Map(), packs = {};
+  function add(group, key, path) {
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push([key, path]);
+  }
+  for (const name of [...names].sort()) {
+    if (!/^[\w-]+\.webp$/.test(name)) throw Error('Invalid texture name');
+    const variants = [512, 768].filter((n) => existsSync(join(dest, String(n), name)));
+    for (const n of variants) {
+      const key = n + '/' + name;
+      add(n, key, join(dest, key));
+    }
+    add('full' + variants.join('-'), name, join(source, name));
+  }
+  for (const [group, maps] of groups) {
+    let chunks = [], offset = 0, index = 0;
+    const filename = () => 'tex-' + group + '-' + index + '.bin';
+    function flush() {
+      writeFileSync(join(dest, filename()), Buffer.concat(chunks, offset));
+      sizes[filename()] = offset;
+      index++;
+      chunks = [];
+      offset = 0;
+    }
+    for (const [key, path] of maps) {
+      const bytes = readFileSync(path);
+      if (offset && offset + bytes.length > 2_000_000) flush();
+      packs[key] = [filename(), offset, offset + bytes.length];
+      chunks.push(bytes);
+      offset += bytes.length;
+    }
+    if (offset) flush();
+  }
+  return packs;
 }
