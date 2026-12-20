@@ -327,5 +327,5 @@ export function createPicker(room, camera, regions) {
     if (keyRows.length && hit?.role === 'keys') hit.keyJoint = 0;
     return hit;
   }
-  return { at };
+  return { at, describe };
 }

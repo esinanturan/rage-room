@@ -1,8 +1,8 @@
 # Rage Room
 
-[![Play Rage Room. Glass letters divide a spray-painted living room on the left from flying bricks and debris on the right.](public/share.jpg)](https://linuskon.github.io/rage-room/)
+[![Play Rage Room. Glass letters divide a spray-painted living room on the left from flying bricks and debris on the right.](public/share.jpg)](https://esinanturan.github.io/rage-room/app/)
 
-**[Play Rage Room](https://linuskon.github.io/rage-room/)** · [Controls](#controls) · [Run locally](#run-locally) · [Credits](public/assets/licenses.txt)
+**[Play Rage Room](https://esinanturan.github.io/rage-room/app/)** · [Free4Talk](#free4talk-multiplayer) · [Controls](#controls) · [Run locally](#run-locally) · [Credits](public/assets/licenses.txt)
 
 Pick up the spray can to switch from drill to West Coast hip-hop. Spray a line across the desk and the mug. Hit the mug with the axe and watch the paint go with the pieces. Undo the hit, switch to the chainsaw and cut through the desk instead.
 
@@ -33,6 +33,56 @@ Keep the chainsaw or drill on a surface to work through it. The spray can only p
 On a touchscreen, drag the left stick to move and swipe the room to look around. Tap the tool icon to switch. Tap the swatch to choose paint and a cap, then tap Done. Aim with the dot, then tap to hit or hold and drag to paint.
 
 The drill and West Coast stations each play three tracks. Put the spray can away to resume your drill track where you left off. The sound switch mutes music and effects together.
+
+## Free4Talk multiplayer
+
+To play on different devices, open your Free4Talk room with `?app-store-dev=true` and choose **App Store → Add New App**. Use **Rage Room** and the endpoint `https://esinanturan.github.io/rage-room/app` without a trailing slash. Only the host needs to add the app.
+
+Opening the game in its own tab starts single-player mode. Inside a Free4Talk room, the owner opens **App Store → Rage Room → Start**, then presses **Play**. Guests click the app icon on the owner's participant tile and press **Play** to join the same apartment. Move away from the shared spawn point to see each other's work suits. Pause to see the app participants, their suit colors and their roles. Free4Talk handles voice.
+
+The owner can restart the apartment for everyone. Undo is disabled during shared play. Pausing affects your screen and audio while the app continues to receive events. The owner leaving ends the round. Guests wait for the owner to return and start again.
+
+### Developer preview
+
+On a Mac with a mounted 12 GiB RAM disk at `/Volumes/RAMDisk`, Node 24, npm and Python 3.11+, run the following from the project directory.
+
+```sh
+python3 -B scripts/free4talk.py
+```
+
+The helper reuses installed dependencies and content when present. On a clean checkout it downloads the locked dependencies and the verified apartment pack to RAM. Stop it with Ctrl+C to clean up. On other systems use the normal setup below, then `npm run build` and `npm run preview -- --port 4173 --strictPort`.
+
+1. Add `?app-store-dev=true` to the room URL following the [Developer Mode guide](https://github.com/daoquangphuong/app-store/blob/main/ReadMe.md).
+2. In **App Store → Add New App**, enter **Rage Room** and use `http://localhost:4173` as the endpoint. Omit the trailing slash and filename. If the entry already exists, press **Start**.
+3. For different devices use the same hosted build or run an identical local preview on each device. Localhost refers to each player's own machine.
+4. Test a late join after a strike, spray on the same object from the guest, then try an owner restart. Check that minimizing silences the menu and game and that restoring respects the sound switch.
+
+### How synchronization works
+
+| Area | Behavior |
+| --- | --- |
+| [Iframe](src/game/free4talk.js) | Verifies the parent window and origin, handles the [Free4Talk handshake](https://github.com/daoquangphuong/app-store/blob/main/Integration-Protocol.md), and uses current room membership to route messages. Temporary IDs stay in memory. The pause menu displays names through Free4Talk's sandboxed profile frames. |
+| [Room state](src/game/shared-room.js) | The owner sequences accepted contacts over TCP. A new guest pulls up to 12 events per page, then receives live events. Sequence gaps trigger catch-up. A new round invalidates pending inputs. Each round allows 2,400 accepted actions, including individual motor and paint samples, before an owner restart is required. |
+| [Contact resolution](src/game/shared-contacts.js) | The owner raycasts from the acting player's camera with the normal 2.2 m reach. Each browser rebuilds the hit from the apartment part, optional shard, surface coordinates and normals. The action sequence seeds damage. Saw pressure and paint continuity are tracked per player and gesture. |
+| [Rendering](src/game/crew.js) | Player poses travel over UDP at up to 10 Hz, dropping to a 1 Hz heartbeat at rest. Interpolated player models stay outside collision and picking. |
+| [Simulation](src/game/play.js) | Clients run their own fixed-step Rapier and cloth simulations. They share tool hits, spray and front-door targets. Debris, collision-triggered breaks, blocked doors, cloth pulling and the exact placement of moving fragments can differ. Late joins replay contacts without a physics snapshot. |
+
+The game assumes cooperative participants. Camera poses are client supplied. There is no separate game server, account system, host migration or persistent room history. See the [platform privacy and traffic requirements](https://github.com/daoquangphuong/app-store/blob/main/Before-You-Start.md).
+
+### Publishing a fork
+
+Verify the media and branding permissions in the credits before publishing. The source license alone does not cover the apartment, music, art or fal mark. Use a dedicated public fork with GitHub Pages set to **GitHub Actions**. Run the manual [Free4Talk Pages workflow](.github/workflows/free4talk.yml) on its default branch to deploy the built game to `https://<username>.github.io/<repository>/app/`. The workflow replaces that repository's Pages site. The upstream release workflow is unchanged.
+
+Check that `app/index.html` and the 48 × 48 `app/icon.png` are accessible. Test this hosted endpoint with two participants before requesting review. Follow the [publishing guide](https://github.com/daoquangphuong/app-store/blob/main/Publish.md) and send the completed draft to **free4talk.help@gmail.com** with the subject **Request to Publish an External App on Free4Talk**.
+
+```text
+App Name: Rage Room
+App Description: Smash furniture, spray paint and explore an apartment together in your Free4Talk room.
+GitHub Username: <username>
+GitHub Repository: <repository>
+App Path: app
+Contact Email: <contact email>
+```
 
 ## Run locally
 

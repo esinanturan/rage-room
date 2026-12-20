@@ -207,7 +207,7 @@ export function createLanding(room, chips) {
     for (const { p, box } of contacts) if (!p.loose) t = clipBox(u, v, du, dv, box, t);
     return t;
   }
-  function use(camera, player) {
+  function canUse(camera) {
     if (door.loose || pin.loose) return false;
     ray.setFromCamera(aim, camera);
     // E also grabs cloth. Away from the door, leave the only raycast to
@@ -217,13 +217,24 @@ export function createLanding(room, chips) {
       p = first?.object.userData.part;
     if (!p || p.loose || (p !== pin && !members.has(p))) return false;
     if (nearest(solids)?.distance < first.distance) return false;
+    return true;
+  }
+  function use(camera, player) {
+    if (!canUse(camera)) return false;
     if (api.beforeUse?.(player) === false) return true;
     // E reverses a travelling leaf, but retries a blocked target unchanged.
-    if (!blocked || angle === rest) rest = rest ? 0 : open;
+    drive(nextOpen());
+    return true;
+  }
+  function nextOpen() {
+    return (!blocked || angle === rest) ? !rest : !!rest;
+  }
+  function drive(opening) {
+    if (door.loose || pin.loose) return;
+    rest = opening ? open : 0;
     speed = 0;
     blocked = false;
     driving = true;
-    return true;
   }
   function strain(y, power) {
     if (!casing) return;
@@ -384,6 +395,9 @@ export function createLanding(room, chips) {
     overlap,
     carries: (p) => members.has(p),
     use,
+    canUse,
+    nextOpen,
+    drive,
     strike,
     detach,
     step,

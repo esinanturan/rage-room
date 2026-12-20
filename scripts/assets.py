@@ -17,11 +17,11 @@ ENTRY = re.compile(r'(?:apartment/[A-Za-z0-9_-]+\.(?:bin|webp|json)|audio/[A-Za-
                    r'(?:wear-and-tear|stud-finder|deadbolt|double-parked|curbside|drop-cloth|glass-tax)\.mp3)|CREDITS\.txt)')
 
 
-def install(archive_path):
-    target = ROOT / 'content'
+def install(archive_path, root=ROOT):
+    target = root / 'content'
     if target.exists() or target.is_symlink():
         raise SystemExit('content/ already exists. Move it aside before installing a new pack.')
-    with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+    with tempfile.TemporaryDirectory(dir=root) as directory:
         work = Path(directory)
         packed = work / 'pack.zip'
         digest = hashlib.sha256()

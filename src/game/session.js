@@ -13,7 +13,7 @@ const palette = {
   screen: '#72ba77',
 };
 
-export async function launch(audio, pause) {
+export async function launch(audio, pause, app) {
   const { loadApartment } = await readyWithin(import('./apartment.js'));
   const { world, media } = await loadApartment(Object.keys(palette));
   const { title, layout, recipe, regions } = world;
@@ -32,6 +32,6 @@ export async function launch(audio, pause) {
       atlas: null,
       offsets: null,
     },
-    { qa: new URLSearchParams(location.search).has('qa'), audio, pause },
+    { qa: new URLSearchParams(location.search).has('qa'), audio, pause, app },
   );
 }

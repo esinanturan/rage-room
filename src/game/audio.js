@@ -257,7 +257,7 @@ export function createAudio(button) {
   const voices = new Set();
   let enabled = button.getAttribute('aria-pressed') !== 'false';
   let context, output, outside;
-  let paused = false;
+  let paused = false, minimized = false;
   let contextFailed = false;
   let musicFailed = false;
   let failedFiles = 0;
@@ -265,7 +265,7 @@ export function createAudio(button) {
   let serial = 0;
   const supported = Boolean(window.AudioContext);
   const totalFiles = Object.keys(urls).length + 1;
-  const active = () => enabled && !paused && !document.hidden;
+  const active = () => enabled && !minimized && !paused && !document.hidden;
   const audible = () => active() && context?.state === 'running';
 
   function showState() {
@@ -395,7 +395,7 @@ export function createAudio(button) {
   }
 
   function unlock() {
-    if (!enabled || !supported || document.hidden) return;
+    if (!enabled || !supported || document.hidden || minimized) return;
     if (!context) {
       try {
         context = new window.AudioContext();
@@ -969,5 +969,11 @@ export function createAudio(button) {
     courtyard,
     stop,
     setPaused,
+    setMinimized(value) {
+      if (minimized === value) return;
+      minimized = value;
+      if (!value && !context) unlock();
+      else syncPlayback();
+    },
   };
 }

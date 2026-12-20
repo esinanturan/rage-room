@@ -1,0 +1,217 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { connectFree4Talk } from '../src/game/free4talk.js';
+import { sharedRoom } from '../src/game/shared-room.js';
+
+const origin = 'https://www.free4talk.com';
+const owner = { id: 'alice', role: 'OWNER' },
+  guest = { id: 'bob', role: 'GUEST' };
+const list = [owner, guest];
+
+function frame() {
+  const sent = [];
+  const parent = { postMessage: (msg, to) => sent.push([msg, to]) };
+  let listener;
+  const app = connectFree4Talk({ parent, addEventListener: (_, fn) => (listener = fn) });
+  function receive(cmd, data, from, extra) {
+    listener({ data: { cmd, data, from }, origin, source: parent, ...extra });
+  }
+  function ready(me) {
+    receive('ME', me);
+    receive('PARTICIPANT_LIST', list);
+    receive('DISPLAY_MODE', 'NORMAL');
+    receive('READY');
+  }
+  return { sent, app, receive, ready };
+}
+
+test('only a verified parent can initialize a session and route current app members', () => {
+  const solo = {};
+  solo.parent = solo;
+  assert.equal(connectFree4Talk(solo), null);
+  const { app, receive, sent, ready } = frame();
+  assert.deepEqual(sent, [[{ cmd: 'READY' }, origin]]);
+  const states = [],
+    messages = [];
+  app.watch(() => states.push(app.minimized));
+  app.receive((...args) => messages.push(args));
+  receive('READY');
+  receive('ME', owner, null, { origin: 'https://invalid.example' });
+  receive('ME', owner, null, { source: {} });
+  assert.equal(app.me, undefined);
+  assert.deepEqual(states, []);
+  ready(guest);
+  assert.deepEqual(app.members, [guest, owner]);
+  receive('READY');
+  receive('DISPLAY_MODE', 'MINIMIZED');
+  receive('DISPLAY_MODE', 'NORMAL');
+  assert.deepEqual(states, [false, true, false]);
+  app.send(['alice', 'bob', 'unknown'], { type: 'pose' }, 'UDP');
+  assert.deepEqual(sent.at(-1), [
+    { cmd: 'MESSAGE', to: 'alice', data: { type: 'pose' }, protocol: 'UDP' },
+    origin,
+  ]);
+  receive('MESSAGE', {}, 'unknown');
+  receive('MESSAGE', { from: 'bob' }, 'alice');
+  receive('PARTICIPANT_LIST', []);
+  assert.deepEqual(app.members, [guest]);
+  receive('MESSAGE', {}, 'alice');
+  assert.deepEqual(messages, [['alice', { from: 'bob' }]]);
+});
+
+function game() {
+  const hits = [];
+  return {
+    hits,
+    members() {},
+    pose() {},
+    status() {},
+    reset: () => {
+      hits.length = 0;
+    },
+    resolve: (input) => ({ n: input.n }),
+    apply: ({ id, action }, at, replay) => hits.push([id, action.n, at, replay]),
+  };
+}
+
+test('owner resolves inputs, pages late joins, and rejects old-round actions', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const a = frame(),
+    b = frame(),
+    first = game(),
+    second = game();
+  a.ready(owner);
+  b.ready(guest);
+  const host = sharedRoom(a.app, first);
+  for (let n = 0; n < 15; n++) host.submit({ n });
+  const client = sharedRoom(b.app, second);
+  const deliver = (src, dest, from) => dest.receive('MESSAGE', src.sent.at(-1)[0].data, from);
+  t.mock.timers.tick(1);
+  deliver(b, a, guest.id);
+  deliver(a, b, owner.id);
+  assert.equal(client.synced, false);
+  assert.equal(client.count, 12);
+  now += 60;
+  t.mock.timers.tick(60);
+  deliver(b, a, guest.id);
+  deliver(a, b, owner.id);
+  assert.equal(client.synced, true);
+  assert.deepEqual(second.hits.at(-1), ['alice', 14, 14, true]);
+  client.submit({ n: 15, id: owner.id });
+  const stale = b.sent.at(-1)[0].data;
+  assert.equal(client.count, 15);
+  deliver(b, a, guest.id);
+  deliver(a, b, owner.id);
+  deliver(a, b, owner.id);
+  assert.deepEqual(first.hits.at(-1), ['bob', 15, 15, false]);
+  assert.equal(client.count, 16);
+  assert.equal(client.restart(), false);
+  assert.equal(host.restart(), true);
+  deliver(a, b, owner.id);
+  assert.equal(second.hits.length, 0);
+  a.receive('MESSAGE', stale, guest.id);
+  assert.equal(host.count, 0);
+  b.receive('PARTICIPANT_LIST', [guest]);
+  t.mock.timers.tick(4000);
+  assert.equal(client.synced, false);
+  assert.equal(b.sent.at(-1)[0].data, stale);
+});
+
+test('movement uses UDP, idling backs off, and an empty room receives nothing', () => {
+  const a = frame();
+  a.ready(owner);
+  const host = sharedRoom(a.app, game());
+  const pose = () => [0, 1, 0, 0, 0, 0, 1];
+  const before = a.sent.length;
+  host.step(120, pose);
+  host.step(240, pose);
+  host.step(1121, pose);
+  assert.equal(a.sent.length, before + 2);
+  assert.equal(a.sent.at(-1)[0].protocol, 'UDP');
+  a.receive('PARTICIPANT_LIST', []);
+  host.step(2222, pose);
+  assert.equal(a.sent.length, before + 2);
+  assert.deepEqual(a.app.members, [owner]);
+});
+
+test('a guest recovers a missing action only from the current owner', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const b = frame();
+  b.ready(guest);
+  b.receive('PARTICIPANT_LIST', [owner, { id: 'eve', role: 'GUEST' }]);
+  const world = game();
+  const client = sharedRoom(b.app, world);
+  const page = { type: 'page', at: 0, entries: [], round: 'v1', done: true };
+  b.receive('MESSAGE', page, 'eve');
+  assert.equal(client.synced, false);
+  b.receive('MESSAGE', page, owner.id);
+  assert.equal(client.synced, true);
+  const entry = { id: 'alice', action: { n: 2 } };
+  b.receive('MESSAGE', { type: 'event', at: 1, entry, round: 'v1' }, owner.id);
+  assert.equal(client.synced, false);
+  t.mock.timers.tick(1);
+  assert.deepEqual(b.sent.at(-1)[0].data, { type: 'join', round: 'v1', at: 0 });
+  b.receive('MESSAGE', { ...page, entries: [{ id: 'alice', action: { n: 1 } }, entry] }, owner.id);
+  assert.deepEqual(world.hits, [
+    ['alice', 1, 0, true],
+    ['alice', 2, 1, true],
+  ]);
+  assert.equal(client.synced, true);
+});
+
+test('the owner picks a reachable surface and replicates a cut and paint from another camera', async () => {
+  const T = await import('three');
+  const { sharedContacts } = await import('../src/game/shared-contacts.js');
+  const mesh = new T.Mesh(new T.BoxGeometry(1, 1, 0.1));
+  mesh.position.z = -1.5;
+  mesh.updateMatrixWorld();
+  const part = (mesh.userData.part = {
+    id: 1,
+    index: 1,
+    mesh,
+    fromModel: mesh.matrixWorld,
+    axis: 0,
+    kind: 'wood',
+    role: 'board',
+    authored: true,
+    apartment: true,
+  });
+  const room = {
+    box: [-3, 3, -3, 3, 4],
+    selected: [mesh],
+    parts: [null, part],
+    colors: ['wood'],
+    lens: 900,
+  };
+  const view = new T.PerspectiveCamera();
+  view.position.x = 1;
+  view.updateMatrixWorld();
+  const hits = [],
+    stamps = [];
+  const contacts = sharedContacts(room, view, [{ rect: [0, 0, 10, 10] }], {
+    strike: (hit, actor) => hits.push([hit, actor.ordinal]),
+    paint: (path) => stamps.push(...path),
+  });
+  const input = { pose: [0, 0, 0, 0, 0, 0, 1], tool: 'saw', variant: 0, pass: 0, color: 2, cap: 1 };
+  const action = contacts.resolve(input);
+  assert.equal(action.piece, 1);
+  assert.equal(contacts.resolve({ ...input, pose: [0, 0, 2, 0, 0, 0, 1] }), undefined);
+  assert.equal(contacts.resolve({ ...input, cap: 999 }), undefined);
+  assert.equal(contacts.resolve({ ...input, pose: Array(7).fill(NaN) }), undefined);
+  const apply = (a) => contacts.apply({ id: 'alice', action: JSON.parse(JSON.stringify(a)) }, 4, true);
+  apply(action);
+  assert.equal(hits[0][0].piece, 1);
+  assert.equal(hits[0][0].scoring, true);
+  assert.equal(hits[0][1], 4);
+  assert.equal(hits[0][0].localPoint.isVector3, true);
+  assert.equal(view.position.x, 1);
+  apply({ ...action, shard: 999 });
+  assert.equal(hits.length, 1);
+  apply(contacts.resolve({ ...input, tool: 'spray' }));
+  assert.equal(stamps[0].chart.piece, 1);
+  assert.equal(stamps[0].color, 2);
+  mesh.geometry.dispose();
+  mesh.material.dispose();
+});

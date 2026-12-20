@@ -1,6 +1,6 @@
 // The game inherits the preference, not autoplay permission. A suspended
 // context needs an Enable click, even when the game should start with sound.
-export function createMenuMusic(button, sound, render, signal) {
+export function createMenuMusic(button, sound, render, signal, app) {
   let enabled = history.state?.sound !== false;
   sound.setAttribute('aria-pressed', String(enabled));
   if (!window.AudioContext) {
@@ -12,7 +12,7 @@ export function createMenuMusic(button, sound, render, signal) {
   let context, gain, source, buffer;
   let rendering = false, failed = false;
   const options = { signal };
-  const active = () => enabled && !document.hidden && context?.state === 'running';
+  const active = () => enabled && !app?.minimized && !document.hidden && context?.state === 'running';
 
   async function prepare() {
     rendering = true;
@@ -47,7 +47,7 @@ export function createMenuMusic(button, sound, render, signal) {
   }
 
   function sync() {
-    if (!enabled || document.hidden) {
+    if (!enabled || app?.minimized || document.hidden) {
       if (context) {
         gain.gain.value = 0;
         context.suspend().catch(update);
@@ -103,5 +103,6 @@ export function createMenuMusic(button, sound, render, signal) {
     // An interrupted audio clock may never fire ended. Never hold up Play.
     setTimeout(close, 80);
   }, { once: true });
-  sync();
+  if (app) app.watch(sync, signal);
+  else sync();
 }

@@ -1,4 +1,7 @@
 import * as T from 'three';
+import { sharedRoom } from './shared-room.js';
+import { sharedContacts, cameraPose } from './shared-contacts.js';
+import { createCrew, showRoster } from './crew.js';
 import { packRigidSurfaces } from './packed-geometry.js';
 import { createMarks } from '../materials/spuren.js';
 import { debris } from '../physics/debris.js';
@@ -80,7 +83,7 @@ function primeSurfaces(renderer, scene, camera, variants, frame) {
   }
 }
 
-export async function play(data, { qa, audio, pause }) {
+export async function play(data, { qa, audio, pause, app }) {
   const canvas = el('figure canvas'),
     stage = el('figure');
   const mode = 'walk';
@@ -114,6 +117,12 @@ export async function play(data, { qa, audio, pause }) {
   if (equipment) packRigidSurfaces(room.parts);
   const walls = equipment ? room.parts.filter((p) => p?.role === 'wall') : [];
   const sight = equipment ? apartmentSight(room.parts, data.room.studio.model, room.scenery) : null;
+  const crew = app && createCrew(scene, camera);
+  let shared, pass = 0;
+  function submit(action) {
+    shared.submit({ pose: cameraPose(camera), tool: action, pass, variant: current?.variant ?? 0,
+      color: can.selected.color, cap: can.selected.cap });
+  }
   let tool = 'axe',
     held = null,
     wheel;
@@ -147,6 +156,7 @@ export async function play(data, { qa, audio, pause }) {
     return { physics: structure.snapshot(), cloth: drapes?.snapshot(), count: hits.length, strokes };
   }
   function remember() {
+    if (app) return;
     const state = snapshot();
     if (held && tool === 'spray') state.paint = marks.spray.begin();
     history.push(state);
@@ -228,6 +238,7 @@ export async function play(data, { qa, audio, pause }) {
     render(Infinity);
   }
   el('#undo').onclick = () => {
+    if (app) return;
     const state = history.pop();
     if (!state) return;
     restore(state);
@@ -235,13 +246,18 @@ export async function play(data, { qa, audio, pause }) {
   };
   // Restart is always possible: it also brings a player who only walked back to the start.
   el('#clear').disabled = false;
-  el('#clear').onclick = () => {
-    if (pause.state !== 'paused') return;
+  function resetRoom() {
     history.clear();
     hits.length = pushes = 0;
     restore(empty);
     input.reset();
     swing.reset();
+  }
+  el('#clear').onclick = () => {
+    if (pause.state !== 'paused') return;
+    if (app) {
+      if (!shared?.restart()) return;
+    } else resetRoom();
     audio.radio.next();
     pause.resume(true);
   };
@@ -252,22 +268,26 @@ export async function play(data, { qa, audio, pause }) {
     remember();
     if (held) held.saved = true;
   }
-  function strike(hit) {
+  function strike(hit, actor) {
+    const eye = actor?.eye ?? camera;
+    const weapon = actor?.tool ?? tool;
+    const motor = actor?.motor ?? !!held;
+    const localPlayer = !actor || (!actor.replay && actor.id === app.me.id);
     if (!hit || hit.far) return;
     const target = room.parts[hit.piece];
-    hit.tool = tool;
+    hit.tool = weapon;
     hit.pressure ??= 1;
-    if (held) {
-      hit.inward = hit.point.clone().sub(camera.position).normalize();
+    if (motor) {
+      hit.inward = hit.point.clone().sub(eye.position).normalize();
       if (hit.localNormal && !hit.weave && hit.shard !== -1) {
-        const saw = tool === 'saw',
+        const saw = weapon === 'saw',
           n = hit.localNormal;
         let angle = 0;
         if (saw) {
           const mesh = target.shards?.[hit.shard]?.mesh ?? target.mesh;
           const normal = n.clone().transformDirection(mesh.matrixWorld);
-          const dir = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 1).projectOnPlane(normal);
-          if (dir.lengthSq() < 0.001) dir.setFromMatrixColumn(camera.matrixWorld, 0).projectOnPlane(normal);
+          const dir = new T.Vector3().setFromMatrixColumn(eye.matrixWorld, 1).projectOnPlane(normal);
+          if (dir.lengthSq() < 0.001) dir.setFromMatrixColumn(eye.matrixWorld, 0).projectOnPlane(normal);
           hit.kerf = dir.normalize();
           const local = (hit.localKerf = dir.clone().transformDirection(mesh.matrixWorld.clone().invert()));
           const t = new T.Vector3()
@@ -286,10 +306,10 @@ export async function play(data, { qa, audio, pause }) {
     // A running motor may score the finish before the joint gives way.
     // Weave and mortar have no rigid finish: only the completed cut counts.
     if (hit.scoring && !hit.cut) return;
-    checkpoint();
+    if (!actor) checkpoint();
     // A seam's threads and the ragged edge of plaster also use the original
     // contact index as a seed. Retain that ordinal, not the spray history.
-    hit.ordinal = hits.length + strokes;
+    hit.ordinal = actor?.ordinal ?? (hits.length + strokes);
     hit.seed = seed(hit.x, hit.y, hit.ordinal);
     if (hit.scoring) {
       hit.stage = 1;
@@ -300,7 +320,7 @@ export async function play(data, { qa, audio, pause }) {
       structure.strike(hit);
       room.mark(hit, clock);
       chips.emit(hit, clock);
-      audio.impact(hit, true);
+      if (!actor?.replay) audio.impact(hit, true);
       hits.push(hit);
       mostRecent = clock;
       update();
@@ -329,27 +349,27 @@ export async function play(data, { qa, audio, pause }) {
     if (!hit.rehit) stages.set(hit.key, hit.stage);
     hit.electric = false;
     room.devices?.contact(hit);
-    const dx = camera.position.x - hit.point.x,
-      dz = camera.position.z - hit.point.z;
+    const dx = eye.position.x - hit.point.x,
+      dz = eye.position.z - hit.point.z;
     const distance = Math.hypot(dx, dz);
     hit.nx = distance ? dx / distance : 0;
     hit.nz = distance ? dz / distance : 1;
     const before = structure.lightLevel;
-    hit.variant = current?.variant ?? 0;
+    hit.variant = actor?.variant ?? current?.variant ?? 0;
     structure.strike(hit);
-    const back = !held && target.apartment && chairContact(room, hit, camera.position);
+    const back = !motor && target.apartment && chairContact(room, hit, eye.position);
     if (back) {
       hit.back = back;
       back.key = stageKey(back);
       back.stage = (stages.get(back.key) || 0) + 1;
       stages.set(back.key, back.stage);
-      back.tool = tool;
+      back.tool = weapon;
       structure.strike(back);
       room.mark(back, clock);
       chips.emit(back, clock);
       renderer.shadowMap.needsUpdate = true;
     }
-    if (!held) {
+    if (!motor && localPlayer) {
       swing.impact(hit);
       input.impact(hit.variant);
     }
@@ -361,7 +381,7 @@ export async function play(data, { qa, audio, pause }) {
       renderer.shadowMap.needsUpdate = true;
     if (hit.kind !== 'unknown') {
       if (!hit.rehit && (hit.filling || (hit.kind === 'metal' && !hit.broken)))
-        hit.inward = hit.point.clone().sub(camera.position).normalize();
+        hit.inward = hit.point.clone().sub(eye.position).normalize();
       room.mark(hit, clock);
       if (hit.wetRag) structure.squeeze(target, hit);
       chips.emit(hit, clock);
@@ -370,18 +390,18 @@ export async function play(data, { qa, audio, pause }) {
       chips.emit({ ...hit, kind: 'paper', electric: false, seed: hit.seed + 101, scatter: 12 }, clock);
     if (hit.paper && hit.kind === 'paper')
       chips.emit({ ...hit, kind: 'plastic', electric: false, seed: hit.seed + 23, scatter: 5 }, clock);
-    audio.impact(hit, target.apartment);
+    if (!actor?.replay) audio.impact(hit, target.apartment);
     hits.push(hit);
     mostRecent = clock;
     room.pulse(hit, clock);
-    if (!held || hit.broken) input.unstick();
+    if ((!motor && localPlayer) || hit.broken) input.unstick();
     update();
   }
   function sustain(dt) {
     dirty = true;
     held.elapsed += dt;
     const painting = tool === 'spray';
-    if (painting ? held.elapsed < 1 / 60 : held.elapsed < 0) return;
+    if (painting ? held.elapsed < (app ? 0.1 : 1 / 60) : held.elapsed < 0) return;
     const hit = picker.at(0.5, 0.5, mode);
     const exposure = held.elapsed;
     held.elapsed = painting ? 0 : Math.min(0, held.elapsed - (tool === 'saw' ? 0.09 : 0.165));
@@ -404,6 +424,7 @@ export async function play(data, { qa, audio, pause }) {
         .transformDirection(camera.matrixWorldInverse);
       if (hand.z < 0) hand.negate();
       swing.contactLoad(range, false, hand);
+      if (app) return submit(tool);
       const sample = spraySample(hit, range, prev, exposure, can.selected);
       held.sample = sample;
       if (!sample) return;
@@ -428,7 +449,8 @@ export async function play(data, { qa, audio, pause }) {
     }
     audio.motor(tool, true);
     advanceContact(held, hit, tool);
-    strike(hit);
+    if (app) submit(tool);
+    else strike(hit);
     if (!held) return; // Moving out of a newly exposed obstacle can release the trigger.
     // A completed slit frees the bar even when no rigid piece fell away.
     const slit = tool === 'saw' && hit.weave && !hit.scoring;
@@ -437,8 +459,9 @@ export async function play(data, { qa, audio, pause }) {
   function begin(aim, at = performance.now()) {
     if (drapes?.held || held || wheel?.open) return;
     if (continuous()) {
+      pass = (pass + 1) >>> 0;
       if (tool === 'spray') can.interrupt();
-      held = { elapsed: tool === 'spray' ? 1 / 60 : 0, pressure: 0, saved: false };
+      held = { elapsed: tool === 'spray' ? (app ? 0.1 : 1 / 60) : 0, pressure: 0, saved: false };
       swing.setActive(true);
       audio.motor(tool, false);
       sustain(0);
@@ -469,6 +492,10 @@ export async function play(data, { qa, audio, pause }) {
   if (room.landing)
     room.landing.beforeUse = () => {
       if (current || held || drapes?.held) return false;
+      if (app) {
+        submit('door');
+        return false;
+      }
       remember();
       mostRecent = clock;
       audio.shuffle('wood');
@@ -581,6 +608,7 @@ export async function play(data, { qa, audio, pause }) {
         ? picker.at(u, v, mode)
         : {
             mode,
+            multiplayer: shared && { synced: shared.synced, actions: shared.count, peers: crew.size },
             view: camera.position.toArray(),
             look: camera.getWorldDirection(new T.Vector3()).toArray(),
             state: pause.state,
@@ -710,6 +738,10 @@ export async function play(data, { qa, audio, pause }) {
       return;
     }
     input.step(dt);
+    if (shared) {
+      shared.step(at, () => cameraPose(camera));
+      if (crew.step(dt)) dirty = true;
+    }
     poseTime += dt;
     if (tool === 'spray') can.step(poseTime, dt, !!held);
     let age = current ? Math.max(0, (at - current.at) * 0.001) : Infinity;
@@ -739,7 +771,8 @@ export async function play(data, { qa, audio, pause }) {
       const contactNow = current && !current.landed && age >= swing.contact;
       if (contactNow) {
         current.landed = true;
-        strike(picker.at(current.u, current.v, mode));
+        if (app) submit(tool);
+        else strike(picker.at(current.u, current.v, mode));
       }
       if (current && age >= swing.recovery) {
         current = null;
@@ -895,6 +928,53 @@ export async function play(data, { qa, audio, pause }) {
       shade.call(scene, device, world, eye, target);
     };
   } else render(Infinity);
+  if (app) {
+    const contacts = sharedContacts(room, camera, regions, {
+      strike,
+      door(open, replay) {
+        room.landing?.drive(open);
+        mostRecent = clock;
+        if (!replay) audio.shuffle('wood');
+        update();
+      },
+      paint(path, hit, first) {
+        if (first) {
+          summaries?.push({ piece: hit.piece, tool: 'spray', order: hits.length + strokes, samples: path.length });
+          strokes++;
+        }
+        for (const stamp of path) marks.spray.raster(stamp, walls, hits.length);
+        update();
+      },
+    });
+    showRoster(app, pause, el('#crew'));
+    el('#undo').hidden = true;
+    el('#clear').textContent = 'Restart room';
+    shared = sharedRoom(app, {
+      resolve: contacts.resolve,
+      apply(entry, ordinal, replay) {
+        contacts.apply(entry, ordinal, replay);
+        if (!replay) crew.hit(entry.id);
+      },
+      reset() {
+        contacts.clear();
+        crew.members([]);
+        resetRoom();
+      },
+      pose: crew.pose,
+      members(ids) {
+        crew.members(ids);
+        dirty = true;
+      },
+      status(label, owner) {
+        const text = label + ' · ' + app.members.length + ' in app';
+        const badge = el('#room-status');
+        if (badge.textContent !== text) badge.textContent = text;
+        el('#world-name').textContent = 'Free4Talk · ' + text;
+        el('#clear').disabled = !owner;
+        el('#clear').title = owner ? 'Restart for everyone' : 'Only the owner can restart';
+      },
+    });
+  }
   el('#start').textContent = '';
   wake();
 }

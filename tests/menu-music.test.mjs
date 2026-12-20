@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setImmediate as flush } from 'node:timers/promises';
 import { createMenuMusic } from '../src/game/menu-music.js';
 
-function menu(t, { enabled = true, policy = 'allow', render = async () => ({}) } = {}) {
+function menu(t, { app, enabled = true, policy = 'allow', render = async () => ({}) } = {}) {
   const events = new AbortController();
   const closed = Promise.withResolvers();
   const playback = { policy, attempts: 0, starts: 0, closed: closed.promise };
@@ -46,7 +46,7 @@ function menu(t, { enabled = true, policy = 'allow', render = async () => ({}) }
     delete globalThis.document;
     delete globalThis.history;
   });
-  createMenuMusic(button, game, render, events.signal);
+  createMenuMusic(button, game, render, events.signal, app);
   return { button, game, playback, play };
 }
 
@@ -141,4 +141,28 @@ test('without Web Audio the control explains why sound cannot start', t => {
   const { button } = menu(t, { policy: 'unsupported' });
   assert.equal(button.disabled, true);
   assert.equal(button.title, 'Sound unavailable');
+});
+
+test('Free4Talk minimization silences menu playback without changing the preference', async t => {
+  const app = {
+    minimized: true,
+    watch(callback) {
+      this.changed = callback;
+      callback();
+    },
+  };
+  const { game, playback } = menu(t, { app });
+  assert.equal(playback.attempts, 0);
+  app.minimized = false;
+  app.changed();
+  await flush();
+  assert.equal(playback.starts, 1);
+  app.minimized = true;
+  app.changed();
+  assert.equal(playback.gain.value, 0);
+  assert.equal(game['aria-pressed'], 'true');
+  app.minimized = false;
+  app.changed();
+  assert.equal(playback.gain.value, 1);
+  assert.equal(playback.starts, 1);
 });

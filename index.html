@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob: data:; worker-src 'self' blob:; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob: data:; worker-src 'self' blob:; frame-src https://www.free4talk.com/external-app-client.html; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'"
     />
     <link rel="canonical" href="https://linuskon.github.io/rage-room/" />
     <meta property="og:type" content="website" />
@@ -48,6 +48,7 @@
     <script type="module" src="./src/main.js"></script>
   </head>
   <body class="in-lobby">
+    <output id="room-status" hidden></output>
     <main id="game" class="game" hidden aria-label="Rage Room game">
       <figure>
         <canvas
@@ -82,6 +83,7 @@
           <button id="sound" type="button" aria-pressed="true">Sound on</button>
           <button id="menu" type="button" title="Return to the start screen">Exit</button>
         </div>
+        <ul id="crew" aria-label="Free4Talk participants"></ul>
         <div id="pause-keys" class="pause-keys">
           <dl data-input="keys">
             <dt>Move</dt>
@@ -209,7 +211,7 @@
         <p>
           Hold Q, move the mouse toward a tool and release Q. Hold click to cut, drill or spray.
           With the can, hold E. Move a little for a cap or farther for a color, then release E.
-          Hold still for drips. Pause to undo up to 16 actions.
+          Hold still for drips. <span id="undo-help">Pause to undo up to 16 actions.</span>
         </p>
         <p>The spray can switches the radio to West Coast hip-hop. Put it away to resume your drill track.</p>
         <p>

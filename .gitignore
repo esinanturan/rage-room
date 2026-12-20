@@ -16,8 +16,10 @@
 /.github/**
 !/.github/workflows/
 !/.github/workflows/pages.yml
+!/.github/workflows/free4talk.yml
 /public/**
 !/public/share.jpg
+!/public/icon.png
 !/public/assets/
 !/public/assets/licenses.txt
 /src/**
@@ -39,6 +41,7 @@
 !/tests/*.test.mjs
 /scripts/*
 !/scripts/assets.py
+!/scripts/free4talk.py
 !/scripts/check.py
 !/scripts/prepare.mjs
 

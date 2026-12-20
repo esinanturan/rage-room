@@ -40,7 +40,10 @@ def validate(site):
         sizes[path.relative_to(site).as_posix()] = path.stat().st_size
     total = sum(sizes.values())
     require(total < MAX_BYTES, 'Site exceeds the 1 GB budget')
-    required = {'index.html', 'share.jpg', 'assets/licenses.txt'}
+    required = {'index.html', 'share.jpg', 'assets/licenses.txt', 'icon.png'}
+    with (site / 'icon.png').open('rb') as icon:
+        require(icon.read(24) == bytes.fromhex('89504e470d0a1a0a0000000d494844520000003000000030'),
+                'Free4Talk requires a 48 x 48 PNG at icon.png')
     icons = [name for name in sizes if re.fullmatch(r'assets/icon-[\w-]{8}\.png', name, re.ASCII)]
     require(len(icons) == 1, 'Missing or ambiguous favicon')
     required.update(icons)
