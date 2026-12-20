@@ -1001,7 +1001,8 @@ export async function play(data, { qa, audio, pause, app, renderer, joining }) {
     } else if (!frozen) {
       if (shared && state === 'paused') {
         const stats = el('#simulation-status');
-        stats.textContent = shared.count + ' actions · Peak physics per frame ' +
+        stats.textContent = shared.count + ' actions · Awake ' + structure.awakeCount + '/' +
+          (structure.count + structure.free) + ' bodies · ' + chips.awake + ' chips · Peak physics per frame ' +
           peakStep.toFixed(1) + ' ms · Catch-up limited on ' + slowTicks + ' frames';
         const profile = timings.summary();
         if (profile) stats.textContent += ' · ' + profile;

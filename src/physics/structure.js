@@ -15,6 +15,7 @@ import { masonryRelease } from './masonry.js';
 import { createLanding } from '../game/landing.js';
 import { createBeds, pryBoard } from './floor.js';
 import { collisionIndices } from './plaster.js';
+import { createRestTracker } from './rest.js';
 import { createClinks, earPan } from './clinks.js';
 import { createLiquids } from './liquids.js';
 export { stageKey } from './joints.js';
@@ -309,6 +310,8 @@ export function createStructure(scene, room, chips, audio, camera) {
     active = [];
   const mechanisms = createMechanisms(room, chips, motion, audio);
   let physicsTime = 0;
+  const settle = room.shared ? createRestTracker() : null;
+  let tick = 0;
   const waves = createPaneWaves(kick, (hit) => {
     strike(hit);
     chips.emit(hit, physicsTime);
@@ -1833,7 +1836,7 @@ export function createStructure(scene, room, chips, audio, camera) {
       for (const p of active) rememberSpeed(chips.world.getRigidBody(p.handle));
     }
     chips.step(watch ? contacts : null);
-    const falling = motion.sync();
+    const falling = motion.sync(settle, ++tick);
     clinks.finish(impacts);
     // Never change colliders inside Rapier callbacks. Fold both substeps into
     // one break per object and let the player's existing snapshot own the chain.
@@ -1850,6 +1853,7 @@ export function createStructure(scene, room, chips, audio, camera) {
       // changing ordinary falls, even when several shelves release into the same gap.
       body.linvel(point);
       if (point.lengthSq() > 100) body.setLinvel(point.setLength(10), true);
+      else settle?.(body, p.size, tick);
     }
     return moving || sliding || falling || broken || movingShadow || !!door || !!shed;
   }
@@ -2110,6 +2114,15 @@ export function createStructure(scene, room, chips, audio, camera) {
     squeeze: liquids?.squeeze,
     get count() {
       return active.length;
+    },
+    get awakeCount() {
+      let n = 0;
+      function count(body) {
+        if (!body.isSleeping()) n++;
+      }
+      motion.eachFalling(count);
+      for (const p of active) count(chips.world.getRigidBody(p.handle));
+      return n;
     },
     get free() {
       return motion.free;

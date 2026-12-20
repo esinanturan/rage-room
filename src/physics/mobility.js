@@ -645,7 +645,7 @@ export function createMobility(room, chips, audio, clinks) {
     if (refresh) room.refresh();
     return changed;
   }
-  function sync() {
+  function sync(settle, tick) {
     let changed = false;
     for (const g of falling) {
       const body = chips.world.getRigidBody(g.handle);
@@ -655,6 +655,7 @@ export function createMobility(room, chips, audio, clinks) {
       body.translation(pos).sub(offset);
       g.pose.makeRotationFromQuaternion(rot).setPosition(pos);
       apply(g);
+      settle?.(body, g.size, tick);
       changed = true;
     }
     return changed;
