@@ -194,6 +194,17 @@ function slit(p, patch, indices, rim, bedMarks) {
   // Always remove the actual contact face, even if its centroid lies outside.
   const face = cut && new T.Triangle(),
     contact = patch.contact ?? origin;
+  // Dense fabric can put thousands of neighbours within 15 cm of a
+  // contact. Only a face within 10 microns on every axis can contain it.
+  function touches(a, b, c) {
+    face.setFromAttributeAndIndices(rest, a, b, c);
+    const x = contact.x, y = contact.y, z = contact.z;
+    const { a: u, b: v, c: w } = face;
+    if (x < Math.min(u.x, v.x, w.x) - 1e-5 || x > Math.max(u.x, v.x, w.x) + 1e-5 ||
+        y < Math.min(u.y, v.y, w.y) - 1e-5 || y > Math.max(u.y, v.y, w.y) + 1e-5 ||
+        z < Math.min(u.z, v.z, w.z) - 1e-5 || z > Math.max(u.z, v.z, w.z) + 1e-5) return false;
+    return face.closestPointToPoint(contact, corner).distanceToSquared(contact) < 1e-10;
+  }
   // Keep only edges shared by a lost face and a surviving neighbour. A
   // later cut across an old bank removes its thread roots as well.
   const edges = saw || rim.size ? new Set() : null,
@@ -250,10 +261,7 @@ function slit(p, patch, indices, rim, bedMarks) {
         (bedMarks
           ? marks[a] === 2
           : corner.fromBufferAttribute(rest, a).distanceToSquared(contact) < 0.15 ** 2) &&
-        face
-          .setFromAttributeAndIndices(rest, a, b, c)
-          .closestPointToPoint(contact, corner)
-          .distanceToSquared(contact) < 1e-10)
+        touches(a, b, c))
     ) {
       if (edges) {
         toggle(a, b);
@@ -270,7 +278,7 @@ function slit(p, patch, indices, rim, bedMarks) {
     write += 3;
   }
   g.setDrawRange(0, write);
-  index.needsUpdate = true;
+  if (write !== count) index.needsUpdate = true;
   if (!edges?.size) return;
   const changed = new Set();
   for (const k of edges)
@@ -918,6 +926,38 @@ function panel(p, drapes, fibreMaterial) {
   const tempo = peak ? T.MathUtils.clamp(0.092 / peak, 0.64, 1.42) : 1;
   // Thin textiles can crumple upward but cannot travel through their support.
   const floorAt = (y) => Math.min(y, backing + 0.002 + Math.max(0, y - backing) * 0.22);
+  // Repeated saw cuts superimpose several waves on the same stitches.
+  // Read the original float stream in place, including packed apartment
+  // vertices. Keep the Float32 write between waves and the exact clamp.
+  function sawWave(wave, age) {
+    const { indices, delays, weights, folds, response } = wave;
+    sawResponse(wave, age, tail, lift);
+    const end = age * 6 * delayRate;
+    const xyz = position.array, source = !rest.normalized && rest.array instanceof Float32Array ? rest.array : null;
+    const stride = rest.isInterleavedBufferAttribute ? rest.data.stride : rest.itemSize;
+    const offset = rest.isInterleavedBufferAttribute ? rest.offset : 0;
+    for (let j = 0; j < indices.length; j++) {
+      const k = delays[j];
+      if (k >= end) continue;
+      const i = indices[j], dst = 3 * i, src = offset + stride * i;
+      const weight = weights[j], fold = folds[j];
+      const x = source ? source[src] : rest.getX(i),
+        y = source ? source[src + 1] : rest.getY(i),
+        z = source ? source[src + 2] : rest.getZ(i);
+      const dx = (response[k] + response[k + 3] * fold) * weight + xyz[dst] - x;
+      const dy = (response[k + 1] + response[k + 4] * fold) * weight + xyz[dst + 1] - y;
+      const dz = (response[k + 2] + response[k + 5] * fold) * weight + xyz[dst + 2] - z;
+      const lengthSq = dx * dx + dy * dy + dz * dz;
+      if (lengthSq > limit * limit) {
+        v.set(dx, dy, dz).setLength(limit);
+        position.setXYZ(i, v.x + x, Math.max(floorAt(y), v.y + y), v.z + z);
+      } else {
+        xyz[dst] = dx + x;
+        xyz[dst + 1] = Math.max(floorAt(y), dy + y);
+        xyz[dst + 2] = dz + z;
+      }
+    }
+  }
   if (!g.boundingSphere) g.computeBoundingSphere();
   g.boundingSphere.radius += limit;
   function apply(patch, time, primary) {
@@ -1076,38 +1116,26 @@ function panel(p, drapes, fibreMaterial) {
     lastTime = now;
     position.array.set(settled);
     for (let w = waves.length - 1; w >= 0; w--) {
-      const { time, normal, tangent, chain, indices, delays, weights, folds, response } = waves[w];
+      const { time, normal, tangent, chain, indices, delays, weights, folds } = waves[w];
       const age = now - time;
       if (age > (chain ? 0.82 : 1.64) * tail) {
         waves.splice(w, 1);
         continue;
       }
-      if (chain) sawResponse(waves[w], age, tail, lift);
+      if (chain) {
+        sawWave(waves[w], age);
+        continue;
+      }
       for (let j = 0; j < indices.length; j++) {
         const i = indices[j];
-        if (chain) {
-          const k = delays[j],
-            weight = weights[j],
-            fold = folds[j];
-          if (k >= age * 6 * delayRate) continue;
-          v.set(
-            response[k] + response[k + 3] * fold,
-            response[k + 1] + response[k + 4] * fold,
-            response[k + 2] + response[k + 5] * fold,
-          )
-            .multiplyScalar(weight)
-            .add(base.fromBufferAttribute(position, i))
-            .sub(base.fromBufferAttribute(rest, i));
-        } else {
-          const t = age - delays[j];
-          if (t <= 0) continue;
-          const decay = weights[j] * Math.exp((-t * (foam ? 8.2 : 4.4)) / tail);
-          const phase = t * tempo * (foam ? 29 : 18) + folds[j] * t * 3;
-          v.fromBufferAttribute(position, i)
-            .sub(base.fromBufferAttribute(rest, i))
-            .addScaledVector(normal, -decay * lift * (Math.sin(phase) + echo * 0.17 * Math.sin(phase * 2.37)))
-            .addScaledVector(tangent, 0.15 * decay * Math.sin(1.44 * phase));
-        }
+        const t = age - delays[j];
+        if (t <= 0) continue;
+        const decay = weights[j] * Math.exp((-t * (foam ? 8.2 : 4.4)) / tail);
+        const phase = t * tempo * (foam ? 29 : 18) + folds[j] * t * 3;
+        v.fromBufferAttribute(position, i)
+          .sub(base.fromBufferAttribute(rest, i))
+          .addScaledVector(normal, -decay * lift * (Math.sin(phase) + echo * 0.17 * Math.sin(phase * 2.37)))
+          .addScaledVector(tangent, 0.15 * decay * Math.sin(1.44 * phase));
         if (v.lengthSq() > limit * limit) v.setLength(limit);
         v.add(base);
         position.setXYZ(i, v.x, Math.max(floorAt(base.y), v.y), v.z);

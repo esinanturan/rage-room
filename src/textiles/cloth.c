@@ -137,10 +137,10 @@ EXPORT(separate)(Knot *nodes,Sheet *sheets,int count,int *bins,double radius){
 
 // Continuous slab test. An offset can start and end on opposite sides of a
 // thin rail. Project to the entry plane, not the closest face at the end.
-static inline void block(Vec *p,Vec old,const Box *box,double r){
+static inline int block(Vec *p,Vec old,const Box *box,double r,int trim){
   if((p->y>=box->hi[1]+r&&old.y>=box->hi[1]+r)||(p->y<=box->lo[1]-r&&old.y<=box->lo[1]-r)||
      (p->x>=box->hi[0]+r&&old.x>=box->hi[0]+r)||(p->x<=box->lo[0]-r&&old.x<=box->lo[0]-r)||
-     (p->z>=box->hi[2]+r&&old.z>=box->hi[2]+r)||(p->z<=box->lo[2]-r&&old.z<=box->lo[2]-r))return;
+     (p->z>=box->hi[2]+r&&old.z>=box->hi[2]+r)||(p->z<=box->lo[2]-r&&old.z<=box->lo[2]-r))return 0;
   double a[3]={old.x,old.y,old.z},b[3]={p->x,p->y,p->z};
   double enter=-1,leave=1,nearest=__builtin_inf(),plane=0;
   int axis=-1;
@@ -153,10 +153,12 @@ static inline void block(Vec *p,Vec old,const Box *box,double r){
       nearest=__builtin_fabs(a[i]-face);axis=i;plane=face;
     }
     if(b[i]<lo||b[i]>hi)leave=min(leave,((b[i]<lo?lo:hi)-a[i])/(b[i]-a[i]));
-    if(leave<=enter)return;
+    if(leave<=enter)return 0;
   }
-  if(enter<0&&leave<1)return;
+  if(enter<0&&leave<1)return 0;
+  if(trim&&enter>=0)*p=mix(*p,old,1-enter);
   if(axis==0)p->x=plane;else if(axis==1)p->y=plane;else if(axis==2)p->z=plane;
+  return 1;
 }
 EXPORT(collide)(Knot *nodes,int count,const Box *boxes,int n){
   for(int i=0;i<count;i++){
@@ -165,12 +167,65 @@ EXPORT(collide)(Knot *nodes,int count,const Box *boxes,int n){
     int touch=0;
     for(int j=0;j<n;j++){
       double y=k->p.y;
-      block(&k->p,k->old,boxes+j,k->radius);
+      block(&k->p,k->old,boxes+j,k->radius,0);
       if(y!=k->p.y)touch=1;
     }
     if(k->p.y<k->radius){k->p.y=k->radius;touch=1;}
     if(touch){k->old.y=k->p.y;k->old.x+=.46*(k->p.x-k->old.x);k->old.z+=.46*(k->p.z-k->old.z);}
   }
+}
+
+// Tailored cloth has four influences per vertex. Keep the chair contact
+// math in double precision until writing the final Three.js position.
+typedef struct { Box reach,box; double inverse[16],to[16]; } Rail;
+typedef struct { Vec p,motion; } Influence;
+_Static_assert(sizeof(Rail)==44*8 && sizeof(Influence)==6*8,"garment buffer layout");
+static inline int inside(Vec p,const Box *b){
+  return p.x>=b->lo[0]&&p.x<=b->hi[0]&&p.y>=b->lo[1]&&p.y<=b->hi[1]&&p.z>=b->lo[2]&&p.z<=b->hi[2];
+}
+static inline Vec affine(const double *m,Vec p){
+  double w=1/(m[3]*p.x+m[7]*p.y+m[11]*p.z+m[15]);
+  return mul((Vec){m[0]*p.x+m[4]*p.y+m[8]*p.z+m[12],
+                   m[1]*p.x+m[5]*p.y+m[9]*p.z+m[13],
+                   m[2]*p.x+m[6]*p.y+m[10]*p.z+m[14]},w);
+}
+// Match bearing.fit, including the rounded transition around a chair edge.
+static inline Vec fitRail(Vec p,Vec anchor,const Rail *r){
+  if(!inside(p,&r->reach)&&!inside(anchor,&r->reach))return p;
+  Vec q=affine(r->inverse,p),prior=affine(r->inverse,anchor);
+  int touched=block(&q,prior,&r->box,.0012,1);
+  const double *lo=r->box.lo,*hi=r->box.hi;
+  double x=min(q.x-lo[0],hi[0]-q.x),y=min(q.y-lo[1],hi[1]-q.y),z=min(q.z-lo[2],hi[2]-q.z);
+  double edge=max(min(x,y),min(max(x,y),z));
+  if(edge<.045&&min(min(x,y),z)>-.008){
+    double t=max(0,(edge-.011)/(.045-.011)),radius=.008-.0068*(t*t*(3-2*t));
+    Vec fix={min(hi[0],max(lo[0],q.x)),min(hi[1],max(lo[1],q.y)),min(hi[2],max(lo[2],q.z))};
+    Vec d=sub(q,fix);
+    double len2=length2(d);
+    if(len2<radius*radius){
+      if(len2)add(&fix,mul(d,1/__builtin_sqrt(len2)),radius);
+      return affine(r->to,fix);
+    }
+  }
+  return touched?affine(r->to,q):p;
+}
+EXPORT(garment)(float *xyz,int count,const unsigned short *ids,const float *weights,
+                const Influence *nodes,const Rail *rails,int n,Box *bounds){
+  Vec lo={__builtin_inf(),__builtin_inf(),__builtin_inf()},hi=mul(lo,-1);
+  for(int i=0;i<count;i++){
+    float *v=xyz+3*i;
+    Vec p={v[0],v[1],v[2]},anchor={0};
+    for(int j=4*i;j<4*i+4;j++){
+      const Influence *node=nodes+ids[j];
+      add(&p,node->motion,weights[j]);
+      add(&anchor,node->p,weights[j]);
+    }
+    for(int j=0;j<n;j++)p=fitRail(p,anchor,rails+j);
+    v[0]=p.x;v[1]=max(.002,p.y);v[2]=p.z;
+    lo.x=min(lo.x,v[0]);lo.y=min(lo.y,v[1]);lo.z=min(lo.z,v[2]);
+    hi.x=max(hi.x,v[0]);hi.y=max(hi.y,v[1]);hi.z=max(hi.z,v[2]);
+  }
+  *bounds=(Box){{lo.x,lo.y,lo.z},{hi.x,hi.y,hi.z}};
 }
 
 // The two grid faces share UVs. Blend each row of affine transforms once;
@@ -209,7 +264,7 @@ EXPORT(support)(float *xyz,int count,int w,const unsigned short *cells,const flo
     int a=cells[i],b=a+w;
     Vec before=mix(mix(nodes[a],nodes[a+1],u[i]),mix(nodes[b],nodes[b+1],u[i]),v[i]);
     Vec point={p[0],p[1],p[2]};
-    block(&point,before,box,.0012);
+    block(&point,before,box,.0012,0);
     p[0]=point.x;p[1]=point.y;p[2]=point.z;
   }
 }

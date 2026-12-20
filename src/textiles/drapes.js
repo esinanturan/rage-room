@@ -793,12 +793,13 @@ export function createDrapes(parts, redraw) {
       if (vent?.open && vent.tick < gustTicks) vent.skin(position, vent.tick);
     }
     const sheet = sheets.get(p);
-    if (sheet?.changed || sheet?.bearing) sheet.skin(position, sheet.bearing);
+    // The tailored kernel also measures the final float positions.
+    const fitted = (sheet?.changed || sheet?.bearing) && sheet.skin(position, sheet.bearing);
     sheet?.loft?.(position);
     sheet?.fit?.(sheet.supports);
     sheet?.mattress?.(sheet);
     if (sheet?.shade) sheet.shade();
-    else p.mesh.geometry.computeBoundingBox();
+    else if (!fitted) p.mesh.geometry.computeBoundingBox();
     if (!sheet?.changed) return;
     for (const { fringe, root, anchor } of sheet.trim) {
       delta.fromBufferAttribute(position, root).sub(anchor);

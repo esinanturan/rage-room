@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { garment } from './cloth.js';
 
 const { clamp } = T.MathUtils;
 
@@ -61,8 +62,9 @@ export function article(part) {
   const index = new Int32Array(banks * slice).fill(-1),
     nodes = [],
     hooks = [];
-  const ids = new Uint16Array(rest.count * count),
-    weights = new Float32Array(ids.length);
+  const cloth = tailored ? garment(rest.count, index.length) : null;
+  const ids = cloth?.ids ?? new Uint16Array(rest.count * count),
+    weights = cloth?.weights ?? new Float32Array(ids.length);
   const grid = new T.Vector3(),
     point = new T.Vector3(),
     min = part.box.min;
@@ -167,6 +169,8 @@ export function article(part) {
   }
   function skin(position, bearing) {
     for (const n of nodes) n.motion.subVectors(n.p, n.bind);
+    if (cloth && position.array === cloth.xyz && bearing &&
+        cloth.fit(nodes, bearing.rails, part.mesh.geometry.boundingBox)) return true;
     for (let i = 0; i < rest.count; i++) {
       point.fromBufferAttribute(position, i);
       if (bearing) grid.set(0, 0, 0);
@@ -183,6 +187,7 @@ export function article(part) {
   }
   return {
     part,
+    xyz: cloth?.xyz,
     nodes,
     skin,
     links,

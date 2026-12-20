@@ -7,6 +7,7 @@ import { createTextiles, seamAt, weaveOf } from '../src/textiles/textiles.js';
 import { createJoints, stageKey } from '../src/physics/joints.js';
 import { createPicker } from '../src/game/picking.js';
 import { chairBearing } from '../src/textiles/cloth-bearing.js';
+import { article } from '../src/textiles/cloth-net.js';
 
 function panel(profile, role, id, y = 1) {
   const g = new T.PlaneGeometry(1.4, 1.4, 70, 70).rotateX(-Math.PI / 2).translate(0, y, 0);
@@ -707,6 +708,46 @@ function articlePanel(study, role, id, y, width = 0.32, depth = 0.24) {
   p.study = study;
   return p;
 }
+
+test('tailored skin and bounds match the scalar fit through motion, fracture and release', () => {
+  const p = articlePanel('shirt', 'garment', 1, 0.5);
+  const sheet = article(p), g = p.mesh.geometry;
+  const back = {
+    role: 'back',
+    kind: 'wood',
+    box: new T.Box3(new T.Vector3(-0.11, 0.42, -0.012), new T.Vector3(0.11, 0.51, 0.012)),
+    fit: new T.Matrix4(),
+  };
+  const bearing = chairBearing([back]);
+  const fast = new T.BufferAttribute(sheet.xyz, 3);
+  const scalar = g.attributes.fibreRest.clone();
+  for (const { p, x, y } of sheet.nodes) {
+    p.z += Math.sin(x + y) * 0.031;
+    p.y += Math.cos(y) * 0.012;
+  }
+  function compare() {
+    fast.array.set(g.attributes.fibreRest.array);
+    for (let i = 0; i < fast.count; i++) fast.array[3 * i + 2] += Math.sin(i) * 0.025;
+    scalar.array.set(fast.array);
+    sheet.skin(scalar, bearing);
+    assert.equal(sheet.skin(fast, bearing), true);
+    assert.deepEqual(fast.array, scalar.array);
+    assert.deepEqual(g.boundingBox, new T.Box3().setFromBufferAttribute(scalar));
+    return scalar.array.slice();
+  }
+  const initial = compare();
+  back.fit.makeRotationY(0.23).setPosition(0.023, -0.007, 0.012);
+  bearing.update();
+  assert.notDeepEqual(compare(), initial);
+  const left = { fit: back.fit, box: back.box.clone() };
+  left.box.max.x = 0;
+  back.shards = [left];
+  bearing.update();
+  const split = compare();
+  left.loose = true;
+  bearing.update();
+  assert.notDeepEqual(compare(), split);
+});
 
 test('a sparse upholstered chair compresses at the centre; torn foam and the supporting plank fail separately', () => {
   const pad = panel('chair', 'seat', 12, 0.465),

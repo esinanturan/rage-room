@@ -237,6 +237,9 @@ function bearing(q, basis, base) {
   return {
     part: q,
     box,
+    reach,
+    inverse,
+    to,
     pose,
     update,
     advance,
@@ -301,7 +304,7 @@ export function chairBearing(parts) {
       }
   }
   update(true);
-  return { update, advance, fit, collide, fold };
+  return { update, advance, fit, collide, fold, rails };
 }
 
 // Project the entire yarn segment in the plane normal to the towel bar.

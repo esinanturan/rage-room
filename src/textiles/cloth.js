@@ -26,6 +26,43 @@ function storeBox(data, i, box) {
   box.max.toArray(data, 6 * i + 3);
 }
 
+// The GPU and the picker read directly from the fitted garment. Reserve
+// space for broken supports without growing memory under a live attribute.
+export function garment(count, capacity) {
+  const maxRails = 32, stride = 44;
+  const [api, xyz, ids, weights, points, supports, bounds] = allocate(
+    [Float32Array, 3 * count],
+    [Uint16Array, 4 * count],
+    [Float32Array, 4 * count],
+    [Float64Array, 6 * capacity],
+    [Float64Array, stride * maxRails],
+    [Float64Array, 6],
+  );
+  function fit(nodes, rails, box) {
+    if (rails.length > maxRails) return false;
+    for (let i = 0; i < nodes.length; i++) {
+      const { p, motion } = nodes[i];
+      p.toArray(points, 6 * i);
+      motion.toArray(points, 6 * i + 3);
+    }
+    for (let i = 0; i < rails.length; i++) {
+      const { reach, box, inverse, to } = rails[i], at = i * stride;
+      reach.min.toArray(supports, at);
+      reach.max.toArray(supports, at + 3);
+      box.min.toArray(supports, at + 6);
+      box.max.toArray(supports, at + 9);
+      inverse.toArray(supports, at + 12);
+      to.toArray(supports, at + 28);
+    }
+    api.garment(xyz.byteOffset, count, ids.byteOffset, weights.byteOffset,
+      points.byteOffset, supports.byteOffset, rails.length, bounds.byteOffset);
+    box.min.fromArray(bounds);
+    box.max.fromArray(bounds, 3);
+    return true;
+  }
+  return { xyz, ids, weights, fit };
+}
+
 // A position and normal stream per grid, shared by Three, picks and physics.
 export function quilt(nodes, cols, rows, w, rest, uv) {
   const layer = cols * rows,
