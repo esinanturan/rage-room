@@ -615,9 +615,10 @@ export async function loadApartment(colors, quality) {
       base(shader);
       light.shade(shader);
       shader.uniforms.finishGrain = { value: textures.get(grain) };
-      if (source.userData.centre) shader.uniforms.finishCentre = { value: source.userData.centre };
+      if (source.userData.centre || mat.defines.SCULPTED_FINISH || mat.defines.METAL_DETAIL)
+        shader.uniforms.finishCentre = { value: source.userData.centre ?? new T.Vector3() };
       if (source.userData.citrusShape) shader.uniforms.citrusShape = { value: source.userData.citrusShape };
-      if (mat.defines.CELADON || mat.defines.TERRAZZO || mat.defines.WATER_SCALE)
+      if (mat.defines.TILED_FINISH || mat.defines.METAL_DETAIL)
         shader.uniforms.patinaMap = { value: textures.get(patina) };
       if (mat.defines.LOOP_PILE || mat.defines.OPEN_CRUMB || mat.defines.TOUCH_GLASS)
         shader.uniforms.contactRelief = { value: textures.get(relief) };

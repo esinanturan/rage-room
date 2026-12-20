@@ -1,9 +1,7 @@
 // Coordinates in the original tangent plane, even after the edge has curled.
 export const weaveShader = `
 #ifdef SOFT_WEAVE
-#ifndef QUILT_GRID
 varying vec3 drapeOffset;
-#endif
 varying float crease;
 // Textiles 10 / 12. Alternate the upper yarn at each crossing. Filter
 // before a thread falls below a pixel; larger brushed patches survive.
@@ -18,13 +16,7 @@ float clothFinish(vec3 rest,vec3 dx,vec3 dy,float wear,inout vec3 dye,inout floa
   #else
     float comb=pulp(uv*vec2(21.,48.))-.5;
   #endif
-  #ifdef RUG_PILE
-    vec2 pitch=vec2(260.,310.);
-  #elif defined(THIN_WEAVE)
-    vec2 pitch=vec2(695.,730.);
-  #else
-    vec2 pitch=vec2(465.,510.);
-  #endif
+  vec2 pitch=use_RUG_PILE?vec2(260.,310.):use_THIN_WEAVE?vec2(695.,730.):vec2(465.,510.);
   float resolved=1.-smoothstep(.32,.91,pixel*pitch.y);
   float loft=0.;
   if(resolved>0.){
@@ -36,13 +28,13 @@ float clothFinish(vec3 rest,vec3 dx,vec3 dy,float wear,inout vec3 dye,inout floa
     float twist=cos(13.*mix(lane.x,lane.y,over)+6.*mix(lane.y,lane.x,over));
     loft=resolved*(crown-.79+.13*twist)*(.4+.6*yarn.x*yarn.y);
   }
-  #ifdef LOOP_PILE
+  if(use_LOOP_PILE){
     // The tips of raised terry loops stand above the ground weave.
     // A filtered height tile replaces the study's tube intersection loop.
     float pile=texture2D(contactRelief,uv*14.).r-.422;
     loft+=pile*1.28;
     finish-=.077*pile;
-  #endif
+  }
   #ifdef APARTMENT
     loft+=.39*nap.b*(1.-smoothstep(.0015,.004,pixel));
   #endif
@@ -52,7 +44,7 @@ float clothFinish(vec3 rest,vec3 dx,vec3 dy,float wear,inout vec3 dye,inout floa
   return freeNap*(.87+.54*comb+.64*loft);
 }
 void weaveScar(vec2 q,float depth,float stage,float pixel,inout vec3 color,inout float relief,inout float wear){
-  #ifdef RUG_PILE
+  if(use_RUG_PILE){
     // Worn pile exposes the lighter warp. The actual opening is cut through
     // both skins, so there is no ink-black slit painted over the floor.
     float span=.045+.047*stage;
@@ -69,7 +61,8 @@ void weaveScar(vec2 q,float depth,float stage,float pixel,inout vec3 color,inout
     color*=1.-worn*.41*(1.-warp);
     relief+=worn*(.56*strand*nap+.41*broken-.19);
     wear=max(wear,worn);
-  #else
+    return;
+  }
   float across=q.x+.26*q.y+.029*sin(q.y*17.);
   if(stage<1.5){
     // The compressed nap darkens on the first stroke. There is no black
@@ -94,25 +87,25 @@ void weaveScar(vec2 q,float depth,float stage,float pixel,inout vec3 color,inout
   color*=1.+.22*tension-.34*lip;
   color+=(.46*color+vec3(.064))*lip*smoothstep(.42,.91,thread);
   vec3 lining=vec3(.028,.017,.009);
-  #ifndef THIN_WEAVE
+  if(!use_THIN_WEAVE){
     float roll=pulp(q*vec2(16.,23.));
-    #ifdef DOWN_FILL
-      vec3 batting=vec3(.92,.87,.79);
-    #else
+    vec3 batting;
+    if(use_DOWN_FILL){
+      batting=vec3(.92,.87,.79);
+    }else{
       float cell=pulp(q*vec2(81.,94.));
       float pit=(1.-smoothstep(.14,.34,cell))*(1.-smoothstep(.006,.031,pixel));
-      vec3 batting=vec3(.78,.525,.241)*(1.-.61*pit);
+      batting=vec3(.78,.525,.241)*(1.-.61*pit);
       relief-=.41*open*pit;
-    #endif
+    }
     float cavity=1.-smoothstep(.03,.19,-edge);
     float tuft=smoothstep(.13,.78,roll+.51*fray);
     float backing=smoothstep(3.,5.,stage)*(1.-smoothstep(.02,.15,abs(across)+.09*roll));
     lining=mix(lining,batting*(.38+.53*tuft+.26*thread),
       smoothstep(1.,3.,stage)*(1.-.74*cavity)*(1.-backing));
-  #endif
+  }
   color=mix(color,lining,open);
   relief+=.29*tension+.59*lip+open*(-.77+.54*fray);
   wear=max(wear,max(lip,open));
-  #endif
 }
 #endif`;

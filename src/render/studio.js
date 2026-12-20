@@ -1,13 +1,33 @@
+// Three keys programs by material.defines. Keep different sampler and vertex
+// layouts separate, but share each expensive lighting + damage program across
+// finishes that only differ in arithmetic. Uniform branches are constant for
+// an entire draw, including the derivatives used for fine surface details.
+const finishGroups = {
+  TILED_FINISH: ['PLANTER', 'CELADON', 'TERRAZZO'],
+  SCULPTED_FINISH: ['CAST_IRON', 'TURNED_RING', 'POTTING_SOIL', 'BARK'],
+  METAL_DETAIL: ['WATER_SCALE', 'RUBBED_PULL'],
+};
+const options = [
+  ...Object.values(finishGroups).flat(),
+  'PLY_EDGE', 'FIRED_GLAZE', 'PAINTED_BAND', 'SOLDER_MASK', 'OFFSET_INK',
+  'QUILT_GRID', 'RUG_PILE', 'THIN_WEAVE', 'DOWN_FILL', 'LOOP_PILE',
+];
+const selectors = options.map((name) => 'uniform bool use_' + name + ';').join('\n');
+
 // Surface marks are evaluated in rest space, including the backs of broken pieces.
 export function studioMaterial(source, shared, helpers) {
   const mat = source.clone();
   // MeshStandardMaterial.copy resets custom shader defines.
   Object.assign(mat.defines, source.defines);
+  for (const [group, flags] of Object.entries(finishGroups))
+    if (flags.some((flag) => source.defines[flag])) mat.defines[group] = 1;
+  for (const name of options) delete mat.defines[name];
   if (mat.map) mat.map.anisotropy = 8;
   const glass = !!mat.transmission;
   mat.defaultAttributeValues = { compression: [0, 0, 0], boardUV: [0.5, 0.5] };
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, shared);
+    for (const name of options) s.uniforms['use_' + name] = { value: !!source.defines[name] };
     s.vertexShader = `attribute float partId, outside; attribute vec3 compression;
       #ifdef PARQUET
         attribute vec2 boardUV;
@@ -17,9 +37,7 @@ export function studioMaterial(source, shared, helpers) {
         attribute vec3 fibreRest;
         attribute float foldShade;
         varying float crease;
-        #ifndef QUILT_GRID
-          varying vec3 drapeOffset;
-        #endif
+        varying vec3 drapeOffset;
       #endif
       varying vec3 restPoint; varying float partNumber, exterior;
       ${s.vertexShader.replace(
@@ -28,9 +46,7 @@ export function studioMaterial(source, shared, helpers) {
         #ifdef SOFT_WEAVE
           restPoint=fibreRest;
           crease=foldShade;
-          #ifndef QUILT_GRID
-            drapeOffset=mat3(modelViewMatrix)*(position-fibreRest);
-          #endif
+          drapeOffset=mat3(modelViewMatrix)*(position-fibreRest);
         #else
           restPoint=position;transformed+=compression;
         #endif
@@ -40,11 +56,12 @@ export function studioMaterial(source, shared, helpers) {
         partNumber=partId;exterior=outside;`,
       )}`;
     s.fragmentShader = `
+      ${selectors}
       #ifdef APARTMENT
         // R: latewood, G: open fibres, B: fine tooth, A: cell walls.
         uniform sampler2D finishGrain;
       #endif
-      #if defined(LOOP_PILE) || defined(TOUCH_GLASS) || defined(OPEN_CRUMB)
+      #if defined(SOFT_WEAVE) || defined(TOUCH_GLASS) || defined(OPEN_CRUMB)
         uniform sampler2D contactRelief;
       #endif
       ${helpers}
@@ -86,10 +103,10 @@ export function studioMaterial(source, shared, helpers) {
           #elif !defined(CITRUS)
             diffuseColor.rgb=coreFace(restPoint,surface,axis,false,cutHeight);
           #endif
-          #ifdef FIRED_GLAZE
+          if(use_FIRED_GLAZE){
             // The dry white stoneware under the glaze is not terracotta.
             diffuseColor.rgb=vec3(.71,.65,.55)*(.87+.25*pulp(restPoint.xy*418.+restPoint.z*261.));
-          #endif
+          }
           wear=1.;
           if(surface==MAT_WOOD){
             vec3 v=axis==1.?restPoint.yxz:axis==2.?restPoint.zyx:restPoint;
@@ -98,7 +115,7 @@ export function studioMaterial(source, shared, helpers) {
             float end=smoothstep(.54,.91,abs(axis==1.?face.y:axis==2.?face.z:face.x));
             float pixel=max(length(dx),length(dy));
             splinterFace(v,end,1.-smoothstep(.003,.012,pixel),1.-smoothstep(.001,.004,pixel),diffuseColor.rgb,cutHeight);
-            #ifdef PLY_EDGE
+            if(use_PLY_EDGE){
               // Narrow, alternating veneers meet the impact plane. Their
               // layering follows the shelf, not the screen or the blow.
               float layer=restPoint.y*630.+.26*sin(dot(restPoint.xz,vec2(22.,16.)));
@@ -107,7 +124,7 @@ export function studioMaterial(source, shared, helpers) {
               float stack=(.15*cos(layer*3.14159265)+.32*glue)*(1.-smoothstep(.0006,.0024,pixel));
               diffuseColor.rgb*=1.+stack;
               cutHeight+=.24*stack;
-            #endif
+            }
           }
         }
         #ifdef CITRUS
@@ -178,7 +195,8 @@ export function studioMaterial(source, shared, helpers) {
             roughnessFactor=clamp(roughnessFactor+.46*(1.-pigment)*(pigment-.31)*exterior*(1.-wear),.075,1.);
           #endif
         #endif
-        #ifdef SOLDER_MASK
+        #ifdef USE_MAP
+        if(use_SOLDER_MASK){
           // The art carries the registration of every trace and pad. Raise
           // the plated contacts, keeping the green dielectric between them.
           vec3 ink=sampledDiffuseColor.rgb;
@@ -190,8 +208,8 @@ export function studioMaterial(source, shared, helpers) {
           metalnessFactor=mix(metalnessFactor,.91*pad+.24*track,resist);
           roughnessFactor=mix(roughnessFactor,.39-.22*pad-.085*track,resist);
           diffuseColor.rgb*=1.+resist*(.18*pad+.27*track);
-        #endif
-        #ifdef OFFSET_INK
+        }
+        if(use_OFFSET_INK){
           // Resolve offset dots in the stock, not in screen space. Fade
           // to the original artwork before the four plates can alias.
           float resolved=1.-smoothstep(.00027,.00096,max(length(dx),length(dy)));
@@ -209,8 +227,9 @@ export function studioMaterial(source, shared, helpers) {
             diffuseColor.rgb*=1.-1.54*activeInk*(press.rgb+press.a);
             roughnessFactor-=.39*activeInk*dot(press,vec4(.34,.34,.34,1.));
           }
+        }
         #endif
-        #ifdef FIRED_GLAZE
+        if(use_FIRED_GLAZE){
           float glaze=exterior*(1.-wear);
           vec2 pot=vec2(restPoint.x+.63*restPoint.z,restPoint.y);
           float cloud=pulp(pot*vec2(61.,28.))-.5;
@@ -221,20 +240,20 @@ export function studioMaterial(source, shared, helpers) {
           float slip=cloud*.091+wheel*resolved*.044;
           diffuseColor.rgb*=1.+slip*glaze;
           roughnessFactor=mix(roughnessFactor,clamp(.70*roughness+.024*cloud+.022*wheel*resolved,.095,.31),glaze);
-          #ifdef PAINTED_BAND
+          if(use_PAINTED_BAND){
             vec3 dye=diffuseColor.rgb;
             float gilt=smoothstep(.23,.43,(dye.r-dye.g)/max(.02,dye.r))*smoothstep(.03,.12,dye.g-dye.b)*glaze;
             metalnessFactor=mix(metalnessFactor,.74,gilt);
             roughnessFactor+=.058*gilt;
-          #endif
-        #endif
+          }
+        }
         #ifdef SOFT_WEAVE
-          #ifndef QUILT_GRID
+          if(!use_QUILT_GRID){
             vec3 original=-vViewPosition-drapeOffset;
             vec3 beforeFold=normalize(cross(dFdx(original),dFdy(original)));
             vec3 afterFold=normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition)));
             normal=normalize(normal+afterFold-beforeFold);
-          #endif
+          }
           float fibreNap=clothFinish(restPoint,dx,dy,wear,diffuseColor.rgb,roughnessFactor);
         #endif
         vec2 relief=clamp(vec2(dFdx(cutHeight),dFdy(cutHeight)),vec2(-.45),vec2(.45));

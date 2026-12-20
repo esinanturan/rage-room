@@ -198,12 +198,12 @@ void sprayFinish(float kind,vec3 view,inout float finish,inout vec3 n){
   n=normalize(n-paintCover*bend*inversesqrt(1.+15.*dot(bend,bend)));
   finish=mix(finish,mix(.41,.155,paintWet),paintCover);
 }
-#if defined(CELADON) || defined(TERRAZZO) || defined(WATER_SCALE)
+#if defined(TILED_FINISH) || defined(METAL_DETAIL)
   // Linear, tileable masks: two firing crack scales, angular aggregate,
   // evaporated droplets. The cell searches are baked, not per fragment.
   uniform sampler2D patinaMap;
 #endif
-#if defined(TURNED_RING) || defined(CAST_IRON) || defined(RUBBED_PULL) || defined(CITRUS)
+#if defined(SCULPTED_FINISH) || defined(METAL_DETAIL) || defined(CITRUS)
   uniform vec3 finishCentre;
 #endif
 #ifdef CITRUS
@@ -296,90 +296,94 @@ void apartmentFinish(float kind,float code,float piece,float outside,float wear,
     albedo=mix(albedo,vec3(.31,.39,.092),(.4*rib+.22*edge)*(1.-wear));
     albedo=mix(albedo,vec3(.24,.092,.026),dry*(1.-wear));
     finish=mix(finish,.19+.16*mottling+.14*rib+.21*dry+.17*(1.-uv.y),outside*(1.-wear));
-  #elif defined(PLANTER)
-    // Throwing lines and a dipped, iron-speckled slip. Map in rest metres
-    // so the glaze ends at the same height on either side of a fracture.
-    vec2 uv=vec2(restPoint.x+.73*restPoint.z,restPoint.y);
-    float pool=pulp(uv*vec2(37.,9.));
-    float gritSize=pulp(uv*267.);
-    float fleck=smoothstep(.76,.91,gritSize)*detail;
-    float ring=sin(uv.y*1330.+pool*2.)*detail;
-    // GLSL Studies, Ceramics 05 and 10: a porous foot wicks moisture
-    // from the saucer. The glaze gathers in thicker runs below the band.
-    float trail=pulp(uv*vec2(83.,7.)+pool);
-    float wet=1.-smoothstep(.052,.077,uv.y+.022*(pool-.5)+.004*ring);
-    float run=smoothstep(.52,.97,.56*pool+.44*trail);
-    float lip=uv.y+.008*pool+.002*gritSize;
-    float glaze=smoothstep(.196,.2,lip+.034*run)*(1.-smoothstep(.284,.288,lip));
-    float border=smoothstep(.207,.209,lip)*(1.-smoothstep(.214,.216,lip));
-    vec3 slip=mix(vec3(.072,.225,.209),vec3(.25,.46,.37),pool);
-    float depth=.35+.9*run+.41*trail;
-    vec3 transmission=exp(-vec3(2.7,1.3,1.9)*depth);
-    slip=mix(slip,vec3(.36,.147,.056),transmission);
-    slip=mix(slip,vec3(.51,.377,.196),border);
-    albedo=mix(albedo,slip,glaze*outside*(1.-wear));
-    height=.00048*pool+.00019*ring-.00025*fleck+.0012*glaze*depth;
-    tone+=.18+.16*(pool-.5)+.058*ring-.69*fleck-.39*wet;
-    float fired=mix(.73-.17*wet,.155+.085*pool,glaze)+.05*fleck;
-    finish=mix(finish,fired,outside*(1.-wear));
-  #elif defined(CELADON)
-    vec2 uv=vec2(restPoint.x-restPoint.z,restPoint.y);
-    float pool=pulp(uv*vec2(26.,14.))-.5;
-    float fissure=texture2D(patinaMap,uv*2.36).r;
-    float line=fissure*smoothstep(-.47,.21,pool)*detail;
-    // Fine crazing under a continuous coat, not a structural fracture.
-    float slip=pulp(uv*vec2(107.,229.)+pool)-.5;
-    float salt=smoothstep(.79,.97,pulp(uv*393.))*fine;
-    height=.00094*pool+.00018*slip-.000095*line-.00016*salt;
-    albedo*=mix(vec3(1.),vec3(.78,.95,.93),(.5+pool)*outside*(1.-wear));
-    tone+=.095*pool+.05*slip-.44*line-.33*salt;
-    polish=.036+.058*pool-.024*slip-.065*line;
-  #elif defined(TERRAZZO)
-    vec2 uv=restPoint.xz;
-    float chip=texture2D(patinaMap,uv*1.73).g-.5;
-    float fleck=texture2D(patinaMap,uv.yx*4.21).g-.5;
-    float crystal=smoothstep(.11,.35,abs(chip));
-    float matrix=1.-crystal;
-    float grit=pulp(uv*285.)-.5;
-    // Cleaved chips lie flush with the cement; only the binder pits.
-    float pit=matrix*detail*smoothstep(.28,.47,grit);
-    height=.00018*chip+.00008*fleck-.00021*pit;
-    tone+=.47*chip+.23*fleck-.27*pit;
-    polish=.055+.13*crystal-.084*pit+.047*fleck;
-  #elif defined(CAST_IRON) || defined(TURNED_RING)
-    vec2 st=restPoint.xz-finishCentre.xz;
-    float r=length(st);
-    float cut=face.y>.8?r:restPoint.y;
-    float tool=pulp(vec2(cut*542.,1.7))-.5;
-    float feed=detail*(pulp(vec2(cut*1040.,dot(st,vec2(17.,9.))))-.5);
-    float dust=pulp(st*397.)-.5;
-    #ifdef CAST_IRON
-      float stipple=pulp(st*88.)-.5;
-      float pit=smoothstep(.26,.46,dust+.25*stipple)*detail;
-      float grooves=cos(3290.*r)*detail*face.y*smoothstep(.009,.016,r);
-      height=.00042*stipple+.00019*dust-.00024*pit+.000102*grooves;
-      // Seasoned iron still scatters light from the high points of the casting.
-      albedo+=vec3(.014,.013,.012)*outside*(1.-wear);
-      tone=1.34+.38*stipple+.27*dust+.17*grooves-.41*pit;
-      polish=.046+.054*tool+.037*grooves-.105*pit;
-    #else
-      height=.00011*tool+.000051*feed+.000044*dust;
-      tone+=.14*tool+.09*feed+.04*dust;
-      polish=.082+.075*tool+.078*feed;
-    #endif
-  #elif defined(POTTING_SOIL)
-    vec2 uv=restPoint.xz;
-    float clod=pulp(uv*115.),grain=pulp(uv*327.);
-    float perlite=smoothstep(.71,.88,grain)*smoothstep(.45,.63,clod);
-    height=.004*clod+.002*grain+.001*perlite;
-    tone=.32+1.4*clod*grain+.58*clod;
-    albedo=mix(albedo,vec3(.48,.37,.24),perlite*(1.-wear));
-  #elif defined(BARK)
-    vec2 uv=vec2(restPoint.x+.78*restPoint.z,restPoint.y);
-    float groove=pulp(uv*vec2(360.,39.));
-    float node=smoothstep(.83,.99,sin(uv.y*93.+uv.x*24.));
-    height=.00059*groove+.00073*node;
-    tone=.58+.78*groove+.32*node;
+  #elif defined(TILED_FINISH)
+    if(use_PLANTER){
+      // Throwing lines and a dipped, iron-speckled slip. Map in rest metres
+      // so the glaze ends at the same height on either side of a fracture.
+      vec2 uv=vec2(restPoint.x+.73*restPoint.z,restPoint.y);
+      float pool=pulp(uv*vec2(37.,9.));
+      float gritSize=pulp(uv*267.);
+      float fleck=smoothstep(.76,.91,gritSize)*detail;
+      float ring=sin(uv.y*1330.+pool*2.)*detail;
+      // GLSL Studies, Ceramics 05 and 10: a porous foot wicks moisture
+      // from the saucer. The glaze gathers in thicker runs below the band.
+      float trail=pulp(uv*vec2(83.,7.)+pool);
+      float wet=1.-smoothstep(.052,.077,uv.y+.022*(pool-.5)+.004*ring);
+      float run=smoothstep(.52,.97,.56*pool+.44*trail);
+      float lip=uv.y+.008*pool+.002*gritSize;
+      float glaze=smoothstep(.196,.2,lip+.034*run)*(1.-smoothstep(.284,.288,lip));
+      float border=smoothstep(.207,.209,lip)*(1.-smoothstep(.214,.216,lip));
+      vec3 slip=mix(vec3(.072,.225,.209),vec3(.25,.46,.37),pool);
+      float depth=.35+.9*run+.41*trail;
+      vec3 transmission=exp(-vec3(2.7,1.3,1.9)*depth);
+      slip=mix(slip,vec3(.36,.147,.056),transmission);
+      slip=mix(slip,vec3(.51,.377,.196),border);
+      albedo=mix(albedo,slip,glaze*outside*(1.-wear));
+      height=.00048*pool+.00019*ring-.00025*fleck+.0012*glaze*depth;
+      tone+=.18+.16*(pool-.5)+.058*ring-.69*fleck-.39*wet;
+      float fired=mix(.73-.17*wet,.155+.085*pool,glaze)+.05*fleck;
+      finish=mix(finish,fired,outside*(1.-wear));
+    }else if(use_CELADON){
+      vec2 uv=vec2(restPoint.x-restPoint.z,restPoint.y);
+      float pool=pulp(uv*vec2(26.,14.))-.5;
+      float fissure=texture2D(patinaMap,uv*2.36).r;
+      float line=fissure*smoothstep(-.47,.21,pool)*detail;
+      // Fine crazing under a continuous coat, not a structural fracture.
+      float slip=pulp(uv*vec2(107.,229.)+pool)-.5;
+      float salt=smoothstep(.79,.97,pulp(uv*393.))*fine;
+      height=.00094*pool+.00018*slip-.000095*line-.00016*salt;
+      albedo*=mix(vec3(1.),vec3(.78,.95,.93),(.5+pool)*outside*(1.-wear));
+      tone+=.095*pool+.05*slip-.44*line-.33*salt;
+      polish=.036+.058*pool-.024*slip-.065*line;
+    }else{
+      vec2 uv=restPoint.xz;
+      float chip=texture2D(patinaMap,uv*1.73).g-.5;
+      float fleck=texture2D(patinaMap,uv.yx*4.21).g-.5;
+      float crystal=smoothstep(.11,.35,abs(chip));
+      float matrix=1.-crystal;
+      float grit=pulp(uv*285.)-.5;
+      // Cleaved chips lie flush with the cement; only the binder pits.
+      float pit=matrix*detail*smoothstep(.28,.47,grit);
+      height=.00018*chip+.00008*fleck-.00021*pit;
+      tone+=.47*chip+.23*fleck-.27*pit;
+      polish=.055+.13*crystal-.084*pit+.047*fleck;
+    }
+  #elif defined(SCULPTED_FINISH)
+    if(use_CAST_IRON||use_TURNED_RING){
+      vec2 st=restPoint.xz-finishCentre.xz;
+      float r=length(st);
+      float cut=face.y>.8?r:restPoint.y;
+      float tool=pulp(vec2(cut*542.,1.7))-.5;
+      float feed=detail*(pulp(vec2(cut*1040.,dot(st,vec2(17.,9.))))-.5);
+      float dust=pulp(st*397.)-.5;
+      if(use_CAST_IRON){
+        float stipple=pulp(st*88.)-.5;
+        float pit=smoothstep(.26,.46,dust+.25*stipple)*detail;
+        float grooves=cos(3290.*r)*detail*face.y*smoothstep(.009,.016,r);
+        height=.00042*stipple+.00019*dust-.00024*pit+.000102*grooves;
+        // Seasoned iron still scatters light from the high points of the casting.
+        albedo+=vec3(.014,.013,.012)*outside*(1.-wear);
+        tone=1.34+.38*stipple+.27*dust+.17*grooves-.41*pit;
+        polish=.046+.054*tool+.037*grooves-.105*pit;
+      }else{
+        height=.00011*tool+.000051*feed+.000044*dust;
+        tone+=.14*tool+.09*feed+.04*dust;
+        polish=.082+.075*tool+.078*feed;
+      }
+    }else if(use_POTTING_SOIL){
+      vec2 uv=restPoint.xz;
+      float clod=pulp(uv*115.),grain=pulp(uv*327.);
+      float perlite=smoothstep(.71,.88,grain)*smoothstep(.45,.63,clod);
+      height=.004*clod+.002*grain+.001*perlite;
+      tone=.32+1.4*clod*grain+.58*clod;
+      albedo=mix(albedo,vec3(.48,.37,.24),perlite*(1.-wear));
+    }else{
+      vec2 uv=vec2(restPoint.x+.78*restPoint.z,restPoint.y);
+      float groove=pulp(uv*vec2(360.,39.));
+      float node=smoothstep(.83,.99,sin(uv.y*93.+uv.x*24.));
+      height=.00059*groove+.00073*node;
+      tone=.58+.78*groove+.32*node;
+    }
   #else
   if(kind==MAT_PLASTIC||kind==MAT_PAPER||kind==MAT_GLASS||kind==MAT_SCREEN){
     // Matte moulding, the calendered fibres of a printed page and a faint
@@ -483,7 +487,8 @@ void apartmentFinish(float kind,float code,float piece,float outside,float wear,
       height=.00012*wipe+.000093*brush+.000047*score+.00032*flow;
       tone+=steel*(.043*brush+.057*score)+.055*flow;
       polish=.094*wipe+(.074+.13*steel)*brush+.16*score+.105*flow;
-      #ifdef WATER_SCALE
+      #ifdef METAL_DETAIL
+      if(use_WATER_SCALE){
         // Fold the projection up the sink walls; do not let a dried ring
         // slide when the tap is knocked off or the basin is dented.
         vec2 wetUV=restPoint.xz+restPoint.y*vec2(.73,-.91);
@@ -492,12 +497,13 @@ void apartmentFinish(float kind,float code,float piece,float outside,float wear,
         albedo=mix(albedo,vec3(.74,.715,.62),deposit*.56);
         height+=.00018*deposit;
         polish-=.39*deposit;
-      #elif defined(RUBBED_PULL)
+      }else{
         vec3 p=restPoint-finishCentre;
         float grip=1.-smoothstep(.025,.093,abs(p.y));
         float contact=smoothstep(.23,.79,grip*(.65+.35*face.z)+.57*wipe+.32*brush);
         polish+=.067*contact-.058*(1.-contact);
         tone+=.12*contact-.044;
+      }
       #endif
     }
   }
