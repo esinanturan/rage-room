@@ -85,7 +85,7 @@
           <button id="sound" type="button" aria-pressed="true">Sound on</button>
           <button id="menu" type="button" title="Return to the start screen">Exit</button>
         </div>
-        <label class="quality">Graphics <select id="quality"></select></label>
+        <div class="quality">Graphics <button type="button" id="quality" class="choice"></button></div>
         <button id="fps-toggle" type="button" aria-pressed="true" aria-keyshortcuts="P">
           FPS counter <span aria-hidden="true">On</span>
         </button>
@@ -143,20 +143,17 @@
         <video hidden muted playsinline loop preload="none" disablepictureinpicture></video>
         <div class="veil"></div>
       </div>
-      <label class="quality glass scene-picker">
-        <select id="scene" aria-label="Scene">
-          <option value="apartment">Apartment</option>
-          <option value="range">Poligon · Shooting range</option>
-        </select>
-      </label>
+      <div class="quality glass scene-picker">
+        <button type="button" id="scene" class="choice"></button>
+      </div>
       <header class="top">
-        <label class="quality glass">
+        <div class="quality glass">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <rect x="3" y="4" width="18" height="13" rx="2" />
             <path d="M8 21h8m-4 0v-4" />
           </svg>
-          <select id="menu-quality" aria-label="Graphics quality"></select>
-        </label>
+          <button type="button" id="menu-quality" class="choice"></button>
+        </div>
         <button
           id="menu-sound"
           class="glass round"

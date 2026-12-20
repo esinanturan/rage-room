@@ -5,6 +5,7 @@ import { createAudio } from './game/audio.js';
 import { createFoyer } from './game/foyer.js';
 import { loadingStep, readyWithin } from './game/apartment-load.js';
 import { createPause, lockPointer } from './game/pause.js';
+import { choice } from './game/choice.js';
 import { setupQuality } from './game/quality.js';
 
 const lobby = document.querySelector('#lobby');
@@ -14,6 +15,10 @@ const sound = document.querySelector('#sound');
 const loading = document.querySelector('#start');
 const canvas = game.querySelector('canvas');
 const scene = document.querySelector('#scene');
+const setScene = choice(scene, 'Scene', [
+  ['apartment', 'Apartment'],
+  ['range', 'Poligon · Shooting range'],
+], 'apartment');
 const quality = document.querySelector('#quality');
 setupQuality(document.querySelectorAll('#quality, #menu-quality'));
 
@@ -79,7 +84,7 @@ if (app) {
       return;
     }
     clearTimeout(wait);
-    scene.value = msg.value;
+    setScene(msg.value);
     start.disabled = false;
   });
   app.watch(() => {

@@ -1,3 +1,5 @@
+import { choice } from './choice.js';
+
 // Only rendering scales. The camera, input, paint atlas and shared hit
 // coordinates all stay in the original 1600 x 1000 coordinate system.
 export const presets = [
@@ -32,17 +34,17 @@ export function setupQuality(controls) {
   } catch {
     // Third-party storage can be blocked in an embedded room.
   }
-  for (const select of controls) {
-    select.add(new Option(select.id === 'quality' ? 'Auto · 60 FPS' : 'Auto', 'Auto'));
-    for (const { label, width, height } of presets) {
-      const text = select.id === 'quality' ? label + ' · ' + width + ' × ' + height : label;
-      select.add(new Option(text, label));
-    }
-    select.value = qualityMode(saved);
-    select.addEventListener('change', () => {
-      for (const control of controls) control.value = select.value;
+  const setters = [];
+  for (const button of controls) {
+    const detail = button.id === 'quality';
+    const options = [['Auto', detail ? 'Auto · 60 FPS' : 'Auto']];
+    for (const { label, width, height } of presets)
+      options.push([label, detail ? label + ' · ' + width + ' × ' + height : label]);
+    setters.push(choice(button, 'Graphics quality', options, qualityMode(saved)));
+    button.addEventListener('change', () => {
+      for (const set of setters) set(button.value);
       try {
-        localStorage.setItem(key, select.value);
+        localStorage.setItem(key, button.value);
       } catch {
         // The current session still uses this setting.
       }

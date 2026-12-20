@@ -334,7 +334,7 @@ body.in-game {
   font-weight: 550;
   border-radius: 24px;
 }
-.quality select {
+.quality .choice {
   appearance: none;
   font: inherit;
   color: inherit;
@@ -345,9 +345,52 @@ body.in-game {
   padding: 0 32px 0 12px;
   cursor: pointer;
 }
-.quality option {
-  color: white;
-  background: #211d1b;
+.quality:has(.choice[aria-expanded='true'])::after {
+  transform: translateY(2px) rotate(225deg);
+}
+.quality:has(.choice:disabled)::after { display: none; }
+.choice-list {
+  position: fixed;
+  inset: auto;
+  z-index: 8;
+  margin: 0;
+  padding: 5px;
+  min-width: min(160px, calc(100vw - 16px));
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #ffffff42;
+  border-radius: 19px;
+  background: #171917f7;
+  box-shadow: 0 10px 30px #0006, inset 0 1px #ffffff12;
+  color: #fff;
+  font: 550 14px/1.35 system-ui, sans-serif;
+  user-select: none;
+}
+.choice-list [role='option'] {
+  min-height: 43px;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  cursor: pointer;
+  border-radius: 14px;
+}
+.choice-list [role='option']::after { content: ''; width: 12px; }
+.choice-list [aria-selected='true'] { color: #d7fb88; }
+.choice-list [aria-selected='true']::after {
+  width: 10px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: translateY(-1px) rotate(-45deg);
+}
+.choice-list .highlight { background: #ffffff18; }
+@media (hover: hover) {
+  .choice-list:has([role='option']:hover) .highlight:not(:hover) { background: none; }
+  .choice-list [role='option']:hover { background: #ffffff25; }
 }
 .quality::after {
   content: '';
@@ -407,7 +450,7 @@ body.in-game {
 #fps[hidden] {
   display: none;
 }
-.pause .quality select {
+.pause .quality .choice {
   flex: 1;
   min-width: 0;
   text-align: right;
@@ -761,11 +804,11 @@ body:has(dialog[open]) {
   right: max(4vw, 16px, env(safe-area-inset-right));
   bottom: max(4svh, 12px, env(safe-area-inset-bottom));
 }
-.scene-picker select {
-  field-sizing: content;
+.scene-picker .choice {
   padding-left: 18px;
 }
-.scene-picker select:disabled {
+.scene-picker .choice:disabled {
+  padding-right: 18px;
   color: inherit;
   opacity: 1;
   cursor: default;
@@ -788,16 +831,15 @@ body:has(dialog[open]) {
   width: 17px;
   pointer-events: none;
 }
-.top .quality select {
+.top .quality .choice {
   padding-left: 40px;
-  field-sizing: content;
 }
 @media (max-width: 430px) {
   .apartment .top #menu-sound[aria-pressed='false']::before,
   .top .quality svg {
     display: none;
   }
-  .top .quality select {
+  .top .quality .choice {
     padding-left: 14px;
   }
 }
