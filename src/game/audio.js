@@ -11,6 +11,8 @@ import dropCloth from '../../content/foyer/drop-cloth.mp3?url&no-inline';
 import contactsUrl from '../../content/foyer/contacts.wav?url&no-inline';
 import cues from '../../content/foyer/contacts.json';
 import courtyardUrl from '../../content/audio/courtyard.wav?url&no-inline';
+import rangeMusic from '../range/after-hours.mp3?url&no-inline';
+import rangeSounds from '../range/poligon.wav?url&no-inline';
 
 const urls = import.meta.glob(['../../content/audio/*.wav', '!../../content/audio/courtyard.wav'], {
   eager: true,
@@ -253,7 +255,7 @@ function connectCourtyard(context, destination, buffer, opening) {
   };
 }
 
-export function createAudio(button, { preload = true } = {}) {
+export function createAudio(button, { range = false } = {}) {
   const buffers = new Map();
   const voices = new Set();
   let enabled = button.getAttribute('aria-pressed') !== 'false';
@@ -265,7 +267,7 @@ export function createAudio(button, { preload = true } = {}) {
   let duckUntil = 0;
   let serial = 0;
   const supported = Boolean(window.AudioContext);
-  const totalFiles = Object.keys(urls).length + 1;
+  const totalFiles = range ? 1 : Object.keys(urls).length + 1;
   const active = () => enabled && !minimized && !paused && !document.hidden;
   const audible = () => active() && context?.state === 'running';
 
@@ -300,8 +302,8 @@ export function createAudio(button, { preload = true } = {}) {
     return decodeRecording(context, await response.arrayBuffer());
   }
 
-  const stream = new Audio();
-  const radio = createRadio(stream, MUSIC, (failed) => {
+  const stream = range ? null : new Audio();
+  const radio = stream && createRadio(stream, MUSIC, (failed) => {
     if (musicFailed === failed) return;
     musicFailed = failed;
     showState();
@@ -349,6 +351,36 @@ export function createAudio(button, { preload = true } = {}) {
     outside.change?.(context.currentTime, opening);
   }
 
+  function loadRange() {
+    decode(rangeSounds)
+      .then(buffer => buffers.set('poligon', buffer))
+      .catch(error => {
+        failedFiles++;
+        showState();
+        console.warn('Poligon effects', error);
+      });
+    // A buffer loop follows the context clock across mute, pause and minimize.
+    decode(rangeMusic)
+      .then(buffer => {
+        const loop = context.createBufferSource();
+        loop.buffer = buffer;
+        loop.loop = true;
+        loop.connect(output.music);
+        loop.start();
+      })
+      .catch(error => {
+        musicFailed = true;
+        showState();
+        console.warn('Poligon music', error);
+      });
+  }
+
+  function rangeCue(cue, { level, pan = 0, rate = 1, delay = 0, distant = false, duckMusic = false }) {
+    if (!audible()) return;
+    const priority = distant ? LANDING : duckMusic ? CONTACT : DETAIL;
+    play('poligon', context.currentTime + delay, level, pan, rate, distant ? 3300 : 14000, priority, cue);
+  }
+
   function loadSounds() {
     buffers.set('crumble', crumble(context));
     buffers.set('pane-snap', paneSnap(context));
@@ -377,7 +409,7 @@ export function createAudio(button, { preload = true } = {}) {
 
   function resume() {
     // Both playback permissions can require the original gesture.
-    radio.setActive(true);
+    radio?.setActive(true);
     context.resume().then(
       () => {
         if (contextFailed) {
@@ -387,7 +419,7 @@ export function createAudio(button, { preload = true } = {}) {
       },
       (error) => {
         if (!active()) return;
-        radio.setActive(false);
+        radio?.setActive(false);
         contextFailed = true;
         showState();
         console.warn('AudioContext.resume', error);
@@ -407,13 +439,14 @@ export function createAudio(button, { preload = true } = {}) {
         return;
       }
       output = makeOutput(context);
-      context.createMediaElementSource(stream).connect(output.music);
+      if (stream) context.createMediaElementSource(stream).connect(output.music);
       contextFailed = false;
       showState();
       syncPlayback();
-      if (preload) loadSounds();
+      if (range) loadRange();
+      else loadSounds();
     } else if (!paused && context.state !== 'running') resume();
-    else if (!paused) radio.setActive(true);
+    else if (!paused) radio?.setActive(true);
   }
 
   function syncPlayback() {
@@ -426,7 +459,7 @@ export function createAudio(button, { preload = true } = {}) {
       output.master.gain.value = 0;
       stop();
       // Suspending Web Audio alone does not pause a media element.
-      radio.setActive(false);
+      radio?.setActive(false);
       context.suspend().catch((error) => console.warn('AudioContext.suspend', error));
     }
   }
@@ -956,7 +989,7 @@ export function createAudio(button, { preload = true } = {}) {
   });
 
   return {
-    get effects() { return audible() ? { context, destination: output.master } : null; },
+    rangeCue,
     unlock,
     entry,
     radio,

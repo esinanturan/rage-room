@@ -112,7 +112,7 @@ start.onclick = async (event) => {
   announceScene();
   const started = performance.now();
   // Browser permissions are tied to this click. Ask before the first await.
-  const audio = createAudio(sound, { preload: !startingRange });
+  const audio = createAudio(sound, { range: startingRange });
   app?.watch(() => audio.setMinimized(app.minimized));
   audio.unlock();
   game.hidden = false;

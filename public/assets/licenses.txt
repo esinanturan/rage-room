@@ -13,6 +13,10 @@ Music and sound design
 Music made with Suno v6. Menu: Glass Tax.
 Drill: Wear and Tear, Stud Finder and Deadbolt.
 West Coast: Double Parked, Curbside and Drop Cloth.
+Poligon: After Hours, arranged and mixed with a keyboard and percussion
+loop generated using ElevenLabs Music via 1min.ai. Pistol, reload and clay
+effects adapted from ElevenLabs Text to Sound via 1min.ai. Paper impacts,
+brass, scoring and drill signals synthesized for the game.
 Footsteps sampled from four Kling 4.5 Preview studies. Object contacts adapted
 from the apartment's own HappyWan material studies.
 Tool sounds sampled from five motion studies generated with FLUX 3 Max.

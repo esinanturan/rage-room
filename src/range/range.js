@@ -8,6 +8,7 @@ import { rangeMatch, eye, height, lanes, magazine } from './match.js';
 import { laneAt, oneShot, playable, slide, turn, waveAt } from './drills.js';
 import { challenges } from './challenges.js';
 import { rangeControls } from './controls.js';
+import { rangeAudio } from './audio.js';
 import './range.css';
 
 const clamp = T.MathUtils.clamp;
@@ -63,45 +64,6 @@ function paperHoles(pivots) {
   };
 }
 
-function reports(audio) {
-  let crack;
-  return (kind) => {
-    const bus = audio.effects;
-    if (!bus) return;
-    const { context, destination } = bus;
-    const now = context.currentTime;
-    if (!crack) {
-      crack = context.createBuffer(1, Math.ceil(context.sampleRate * 0.32), context.sampleRate);
-      const samples = crack.getChannelData(0);
-      for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
-    }
-    function voice(t, volume, length, pitch) {
-      const gain = context.createGain();
-      const source = pitch ? context.createOscillator() : context.createBufferSource();
-      if (pitch) {
-        source.frequency.setValueAtTime(pitch, t);
-        source.frequency.exponentialRampToValueAtTime(pitch * 0.38, t + length);
-      } else source.buffer = crack;
-      gain.gain.setValueAtTime(volume, t);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + length);
-      source.connect(gain).connect(destination);
-      source.start(t);
-      source.stop(t + length);
-    }
-    if (kind === 'load') {
-      voice(now, 0.12, 0.09);
-      voice(now + 0.78, 0.13, 0.08);
-      voice(now + 0.86, 0.09, 0.06);
-    } else if (kind === 'bull') voice(now + 0.1, 0.033, 0.23, 1720);
-    else {
-      const level = kind === 'remote' ? 0.06 : 0.32;
-      voice(now, level, 0.19);
-      voice(now, level * 0.8, 0.26, 161);
-      voice(now + 0.075, level * 0.22, 0.3);
-    }
-  };
-}
-
 export async function launchRange({ canvas, app, pause, audio, quality }) {
   const game = canvas.closest('#game');
   const q = s => game.querySelector(s);
@@ -113,7 +75,7 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
   const targets = buildHall(scene), holes = paperHoles(targets), drawGear = equipment();
   const extras = challenges(scene, targets);
   holes.clear();
-  const sound = reports(audio);
+  const sound = rangeAudio(audio);
   const lastHit = targets.map(() => -10);
   const now = () => performance.now() / 1000;
   const keys = new Set(), peers = new Map();
@@ -205,6 +167,7 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
       board();
     },
     clear() {
+      sound.clear();
       release();
       x = y = zoom = reloadAt = 0;
       lastShot = hitAt = -5;
@@ -225,14 +188,14 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
         if (!restored) lastHit[hit.lane] = now();
       }
       if (restored) return;
+      if (running()) sound.impact(match, id, hit, factor);
       if (id === match.me) {
         hitAt = now();
         const pts = hit.points;
         const label = hit.disc ? ' Clay' : pts === 10 ? ' Bullseye' : '';
         feedback.textContent = pts ? '+' + pts * factor + label + (factor > 1 ? ' · ' + factor + '×' : '') :
           hit.ring ? 'Outside zone' : 'Miss';
-        if (pts === 10 && running()) sound('bull');
-      } else if (running()) sound('remote');
+      }
       board();
       if (!match.live) controls.update();
     },
@@ -266,7 +229,7 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
   function reload() {
     if (reloadAt || ammo === magazine || !running() || !match.live) return;
     reloadAt = now();
-    sound('load');
+    sound.reload();
   }
   function fire() {
     const t = now();
@@ -275,7 +238,7 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
     ammo--;
     hint.hidden = true;
     remaining.textContent = ammo;
-    sound('shot');
+    sound.fire();
     match.fire([x, y]);
   }
   function move(dx, dy) {
@@ -404,6 +367,7 @@ export async function launchRange({ canvas, app, pause, audio, quality }) {
     move(speed * (down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft')),
       speed * (down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown')));
     controls.tick(time, x);
+    sound.tick(match, time);
     if (!oneShot(mode) && (trigger || keys.has('Enter'))) fire();
     if (running() && app) match.aim(t * 1000, [x, y]);
     camera.lookAt(x, eye + y, -1);

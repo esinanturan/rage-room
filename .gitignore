@@ -54,3 +54,5 @@
 
 !/src/range/
 !/src/range/*.css
+!/src/range/after-hours.mp3
+!/src/range/poligon.wav
